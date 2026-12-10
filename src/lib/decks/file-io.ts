@@ -1,4 +1,4 @@
-import type { Card, Deck, DeckCard, DeckWithCards, InventoryItem } from "@/domain/types";
+import type { Card, Deck, DeckCard, DeckFolder, DeckWithCards, InventoryItem } from "@/domain/types";
 import { classifyCard } from "@/domain/cards/classifier";
 import { formatArchidektDecklist } from "@/domain/export/archidekt-text";
 import { normalizeDeck } from "@/domain/decks/normalize";
@@ -13,6 +13,8 @@ export interface DeckExportFile {
   decks: DeckWithCards[];
   cards: Card[];
   inventory: InventoryItem[];
+  /** Added later; older backups have none. */
+  folders?: DeckFolder[];
 }
 
 /** Build a downloadable JSON snapshot of one or all decks. */
@@ -20,6 +22,8 @@ export async function buildExportPayload(deckIds?: string[]): Promise<DeckExport
   const all = await getRepository().listDecksWithCards();
   const decks = deckIds ? all.filter((d) => deckIds.includes(d.deck.id)) : all;
   const inventory = await getRepository().listInventory();
+  const allFolders = await getRepository().listFolders();
+  const usedFolders = new Set(decks.map((d) => d.deck.folderId).filter(Boolean));
 
   const oracleIds = new Set<string>();
   for (const { cards } of decks) {
@@ -36,6 +40,7 @@ export async function buildExportPayload(deckIds?: string[]): Promise<DeckExport
     decks,
     cards,
     inventory: deckIds ? inventory.filter((i) => oracleIds.has(i.oracleId)) : inventory,
+    folders: deckIds ? allFolders.filter((f) => usedFolders.has(f.id)) : allFolders,
   };
 }
 
@@ -117,9 +122,23 @@ export async function importDecksFromFile(file: File): Promise<{ imported: numbe
 
   await getRepository().saveCards(raw.cards);
 
+  const folderIds = new Set<string>();
+  if (Array.isArray(raw.folders)) {
+    for (const folder of raw.folders) {
+      if (!folder?.id || !folder.name) continue;
+      await getRepository().saveFolder({
+        id: String(folder.id),
+        name: String(folder.name),
+        sortOrder: Number(folder.sortOrder) || 0,
+        createdAt: folder.createdAt || new Date().toISOString(),
+      });
+      folderIds.add(String(folder.id));
+    }
+  }
+
   let imported = 0;
   for (const entry of raw.decks) {
-    const deck = sanitizeDeck(entry.deck);
+    const deck = sanitizeDeck(entry.deck, folderIds);
     const cards = sanitizeDeckCards(entry.cards);
     const existing = await getRepository().getDeck(deck.id);
     if (existing) {
@@ -142,7 +161,7 @@ export async function importDecksFromFile(file: File): Promise<{ imported: numbe
   return { imported };
 }
 
-function sanitizeDeck(deck: Deck): Deck {
+function sanitizeDeck(deck: Deck, folderIds: Set<string>): Deck {
   return normalizeDeck({
     id: String(deck.id),
     name: String(deck.name || "Imported deck"),
@@ -155,6 +174,9 @@ function sanitizeDeck(deck: Deck): Deck {
     createdAt: deck.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     analysisSnapshot: null,
+    // A folder missing from the file would break the foreign key in Supabase.
+    folderId: deck.folderId && folderIds.has(deck.folderId) ? deck.folderId : null,
+    archidekt: deck.archidekt ?? null,
   });
 }
 

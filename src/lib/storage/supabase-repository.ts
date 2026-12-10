@@ -6,6 +6,7 @@ import type {
   Deck,
   DeckAnalysisSnapshot,
   DeckCard,
+  DeckFolder,
   DeckFormat,
 } from "@/domain/types";
 import type { DeckRepository } from "@/lib/storage/repository";
@@ -49,6 +50,35 @@ interface DeckRow {
   created_at: string;
   updated_at: string;
   analysis_snapshot?: DeckAnalysisSnapshot | null;
+  /** Added by supabase/add-folders-archidekt.sql. */
+  folder_id?: string | null;
+  archidekt_id?: number | null;
+  archidekt_updated_at?: string | null;
+}
+
+interface FolderRow {
+  id: string;
+  user_id: string;
+  name: string;
+  sort_order: number;
+  created_at: string;
+}
+
+const FOLDERS_MIGRATION_HINT =
+  "Folders need a database update. Run supabase/add-folders-archidekt.sql in the Supabase SQL Editor.";
+
+function isMissingTableError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return error.code === "42P01" || error.code === "PGRST205" || /relation .* does not exist|could not find the table/i.test(error.message ?? "");
+}
+
+/** Folder / Archidekt columns on `decks`, as written by createDeck and updateDeck. */
+function deckLinkColumns(deck: Deck) {
+  return {
+    folder_id: deck.folderId ?? null,
+    archidekt_id: deck.archidekt?.id ?? null,
+    archidekt_updated_at: deck.archidekt?.updatedAt || null,
+  };
 }
 
 interface DeckCardRow {
@@ -114,6 +144,9 @@ function fromCard(card: Card): CardRow {
  */
 const priceTracking = { cardFoilColumn: true, inventoryDetailColumns: true };
 
+/** Same idea for supabase/add-folders-archidekt.sql. */
+const deckLinks = { columns: true };
+
 function isMissingColumnError(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
   return error.code === "PGRST204" || error.code === "42703" || /column .* does not exist|could not find the .* column/i.test(error.message ?? "");
@@ -130,6 +163,11 @@ function toDeck(row: DeckRow): Deck {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     analysisSnapshot: row.analysis_snapshot ?? null,
+    folderId: row.folder_id ?? null,
+    archidekt:
+      row.archidekt_id != null
+        ? { id: Number(row.archidekt_id), updatedAt: row.archidekt_updated_at ?? "" }
+        : null,
   };
 }
 
@@ -265,7 +303,7 @@ export const supabaseRepository: DeckRepository = {
   async createDeck(deck, cards) {
     const supabase = getSupabaseBrowserClient();
     const userId = await requireUserId();
-    const { error } = await supabase.from("decks").insert({
+    const row = {
       id: deck.id,
       user_id: userId,
       name: deck.name,
@@ -275,7 +313,14 @@ export const supabaseRepository: DeckRepository = {
       ready: deck.ready ?? false,
       created_at: deck.createdAt,
       updated_at: deck.updatedAt,
-    });
+    };
+    let { error } = await supabase
+      .from("decks")
+      .insert(deckLinks.columns ? { ...row, ...deckLinkColumns(deck) } : row);
+    if (error && deckLinks.columns && isMissingColumnError(error)) {
+      deckLinks.columns = false;
+      ({ error } = await supabase.from("decks").insert(row));
+    }
     if (error) throw error;
 
     if (cards.length > 0) {
@@ -293,20 +338,23 @@ export const supabaseRepository: DeckRepository = {
   async updateDeck(deck) {
     const supabase = getSupabaseBrowserClient();
     const userId = await requireUserId();
-    const { error } = await supabase
-      .from("decks")
-      .update({
-        name: deck.name,
-        format: deck.format,
-        commander_oracle_ids: deck.commanderOracleIds,
-        description: deck.description ?? null,
-        ready: deck.ready ?? false,
-        updated_at: new Date().toISOString(),
-        // Keep existing snapshot unless callers cleared it (e.g. commander change).
-        analysis_snapshot: deck.analysisSnapshot ?? null,
-      })
-      .eq("id", deck.id)
-      .eq("user_id", userId);
+    const values = {
+      name: deck.name,
+      format: deck.format,
+      commander_oracle_ids: deck.commanderOracleIds,
+      description: deck.description ?? null,
+      ready: deck.ready ?? false,
+      updated_at: new Date().toISOString(),
+      // Keep existing snapshot unless callers cleared it (e.g. commander change).
+      analysis_snapshot: deck.analysisSnapshot ?? null,
+    };
+    const write = (body: Record<string, unknown>) =>
+      supabase.from("decks").update(body).eq("id", deck.id).eq("user_id", userId);
+    let { error } = await write(deckLinks.columns ? { ...values, ...deckLinkColumns(deck) } : values);
+    if (error && deckLinks.columns && isMissingColumnError(error)) {
+      deckLinks.columns = false;
+      ({ error } = await write(values));
+    }
     if (error) throw error;
   },
 
@@ -336,6 +384,63 @@ export const supabaseRepository: DeckRepository = {
       })
       .eq("id", deckId);
     if (clearError) throw clearError;
+  },
+
+  async setDeckFolder(deckId, folderId) {
+    const supabase = getSupabaseBrowserClient();
+    const userId = await requireUserId();
+    const { error } = await supabase
+      .from("decks")
+      .update({ folder_id: folderId })
+      .eq("id", deckId)
+      .eq("user_id", userId);
+    if (error && isMissingColumnError(error)) throw new Error(FOLDERS_MIGRATION_HINT);
+    if (error) throw error;
+  },
+
+  async listFolders() {
+    const supabase = getSupabaseBrowserClient();
+    const userId = await requireUserId();
+    const { data, error } = await supabase
+      .from("deck_folders")
+      .select("*")
+      .eq("user_id", userId)
+      .order("sort_order")
+      .order("name");
+    // Before the migration the page still works, just without folders.
+    if (error && isMissingTableError(error)) return [];
+    if (error) throw error;
+    return (data as FolderRow[]).map(
+      (row): DeckFolder => ({
+        id: row.id,
+        name: row.name,
+        sortOrder: row.sort_order ?? 0,
+        createdAt: row.created_at,
+      }),
+    );
+  },
+
+  async saveFolder(folder) {
+    const supabase = getSupabaseBrowserClient();
+    const userId = await requireUserId();
+    const { error } = await supabase.from("deck_folders").upsert({
+      id: folder.id,
+      user_id: userId,
+      name: folder.name,
+      sort_order: folder.sortOrder,
+      created_at: folder.createdAt,
+    });
+    if (error && isMissingTableError(error)) throw new Error(FOLDERS_MIGRATION_HINT);
+    if (error) throw error;
+  },
+
+  async deleteFolder(id) {
+    const supabase = getSupabaseBrowserClient();
+    const userId = await requireUserId();
+    // decks.folder_id is `on delete set null`, so the decks stay.
+    const { error } = await supabase.from("deck_folders").delete().eq("id", id).eq("user_id", userId);
+    if (error && isMissingTableError(error)) throw new Error(FOLDERS_MIGRATION_HINT);
+    if (error) throw error;
   },
 
   async saveAnalysisSnapshot(deckId, snapshot) {
