@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Check, ClipboardCopy, MoreHorizontal } from "lucide-react";
+import { Check, ExternalLink, MoreHorizontal } from "lucide-react";
 import { Button, buttonClassName, Menu } from "@/components/ui";
 import { cn } from "@/lib/utils";
 
@@ -15,6 +15,7 @@ export function DeckActions({
   disabled,
   onToggleReady,
   onCopyArchidekt,
+  onOpenArchidekt,
   onRename,
   onCompare,
   onExport,
@@ -28,6 +29,7 @@ export function DeckActions({
   disabled: boolean;
   onToggleReady: () => void;
   onCopyArchidekt: () => void;
+  onOpenArchidekt: () => void;
   onRename: () => void;
   onCompare: () => void;
   onExport: () => void;
@@ -53,21 +55,27 @@ export function DeckActions({
       <Link href={`/decks/new?replace=${deckId}`} className={buttonClassName("secondary")}>
         Replace list
       </Link>
-      <Button variant="secondary" onClick={onCopyArchidekt} disabled={disabled}>
-        <ClipboardCopy className="h-4 w-4" aria-hidden />
-        Copy for Archidekt
+      <Button
+        variant="secondary"
+        onClick={onOpenArchidekt}
+        disabled={disabled}
+        title="Opens this list in a new Archidekt deck. Sign in there to save it."
+      >
+        <ExternalLink className="h-4 w-4" aria-hidden />
+        Open in Archidekt
       </Button>
       <Menu
         items={[
           ...(archidektId
             ? [
                 {
-                  label: "Open on Archidekt",
+                  label: "Open the synced original",
                   onSelect: () =>
                     window.open(`https://archidekt.com/decks/${archidektId}`, "_blank", "noopener"),
                 },
               ]
             : []),
+          { label: "Copy for Archidekt", onSelect: onCopyArchidekt, disabled },
           { label: "Rename", onSelect: onRename, disabled },
           { label: "Compare with…", onSelect: onCompare },
           { label: "Export JSON", onSelect: onExport, disabled },

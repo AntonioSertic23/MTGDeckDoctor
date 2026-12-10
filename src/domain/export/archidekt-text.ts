@@ -86,3 +86,35 @@ function categoryFor(roles: CardRole[] | undefined): string | null {
   const primary = roles[0]!;
   return ARCHIDEKT_CATEGORY[primary] ?? CARD_ROLE_LABELS[primary] ?? null;
 }
+
+const SCRYFALL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * A link that opens the list in Archidekt's sandbox (no account needed; signed-in
+ * users can save it from there). This is the same format EDHREC's "Archidekt"
+ * export uses: `?deck=[{c:"c"|"m", f:0, q, u:scryfallId}]`, so the exact
+ * printings carry over. When a card has no Scryfall id, it falls back to
+ * `/cardImport?c=` with plain "1 Name" lines (names only).
+ */
+export function archidektOpenUrl(
+  entries: ArchidektExportEntry[],
+  commanderOracleIds: string[] = [],
+): string {
+  const commanderIds = new Set(commanderOracleIds);
+  const isCommander = (entry: ArchidektExportEntry) =>
+    commanderIds.has(entry.card.oracleId) || Boolean(entry.isCommander);
+  const ordered = [...entries.filter(isCommander), ...entries.filter((e) => !isCommander(e))];
+
+  if (ordered.every((entry) => SCRYFALL_ID.test(entry.card.scryfallId))) {
+    const deck = ordered.map((entry) => ({
+      c: isCommander(entry) ? "c" : "m",
+      f: 0,
+      q: entry.quantity,
+      u: entry.card.scryfallId,
+    }));
+    return `https://archidekt.com/sandbox?${new URLSearchParams({ deck: JSON.stringify(deck) })}`;
+  }
+
+  const lines = ordered.map((entry) => `${entry.quantity} ${entry.card.name}`);
+  return `https://archidekt.com/cardImport?${new URLSearchParams({ c: lines.join("\n") })}`;
+}

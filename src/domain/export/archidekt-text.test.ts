@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatArchidektDecklist } from "@/domain/export/archidekt-text";
+import { archidektOpenUrl, formatArchidektDecklist } from "@/domain/export/archidekt-text";
 import { parseDecklist } from "@/domain/import/text-importer";
 import type { Card } from "@/domain/types";
 
@@ -91,5 +91,37 @@ describe("formatArchidektDecklist", () => {
         expect.objectContaining({ name: "Sol Ring", quantity: 1, setCode: "c21" }),
       ]),
     );
+  });
+});
+
+describe("archidektOpenUrl", () => {
+  const cmdId = "92b0be6d-9183-4938-b7a1-ae7f04ba78a0";
+  const ringId = "bd8fa327-dd41-4737-8f19-2cf5eb1f7cdd";
+
+  it("opens the sandbox with exact printings and the commander first", () => {
+    const url = new URL(
+      archidektOpenUrl(
+        [
+          { card: card({ oracleId: "ring", name: "Sol Ring", scryfallId: ringId }), quantity: 1 },
+          { card: card({ oracleId: "cmd", name: "Thelon of Havenwood", scryfallId: cmdId }), quantity: 1 },
+          { card: card({ oracleId: "forest", name: "Forest", scryfallId: ringId.replace("bd", "aa") }), quantity: 30 },
+        ],
+        ["cmd"],
+      ),
+    );
+    expect(url.origin + url.pathname).toBe("https://archidekt.com/sandbox");
+    expect(JSON.parse(url.searchParams.get("deck") ?? "")).toEqual([
+      { c: "c", f: 0, q: 1, u: cmdId },
+      { c: "m", f: 0, q: 1, u: ringId },
+      { c: "m", f: 0, q: 30, u: ringId.replace("bd", "aa") },
+    ]);
+  });
+
+  it("falls back to a name import when a printing is unknown", () => {
+    const url = new URL(
+      archidektOpenUrl([{ card: card({ oracleId: "x", name: "Sol Ring", scryfallId: "not-an-id" }), quantity: 2 }]),
+    );
+    expect(url.pathname).toBe("/cardImport");
+    expect(url.searchParams.get("c")).toBe("2 Sol Ring");
   });
 });
