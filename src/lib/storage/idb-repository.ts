@@ -6,13 +6,14 @@ import type {
   CardAllocation,
   Deck,
   DeckCard,
+  DeckFolder,
   InventoryItem,
 } from "@/domain/types";
 import { normalizeDeck } from "@/domain/decks/normalize";
 import type { DeckRepository } from "@/lib/storage/repository";
 
 const DB_NAME = "mtg-deck-doctor";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 interface StoredDeckCard extends DeckCard {
   id: string;
@@ -29,23 +30,29 @@ interface DoctorDB extends DBSchema {
   cards: { key: string; value: Card };
   inventory: { key: string; value: InventoryItem };
   allocations: { key: string; value: StoredAllocation; indexes: { byDeck: string } };
+  folders: { key: string; value: DeckFolder };
 }
 
 let dbPromise: Promise<IDBPDatabase<DoctorDB>> | null = null;
 
 function getDb(): Promise<IDBPDatabase<DoctorDB>> {
   dbPromise ??= openDB<DoctorDB>(DB_NAME, DB_VERSION, {
-    upgrade(db) {
-      db.createObjectStore("decks", { keyPath: "id" });
+    upgrade(db, oldVersion) {
+      if (oldVersion < 1) {
+        db.createObjectStore("decks", { keyPath: "id" });
 
-      const deckCards = db.createObjectStore("deckCards", { keyPath: "id" });
-      deckCards.createIndex("byDeck", "deckId");
+        const deckCards = db.createObjectStore("deckCards", { keyPath: "id" });
+        deckCards.createIndex("byDeck", "deckId");
 
-      db.createObjectStore("cards", { keyPath: "oracleId" });
-      db.createObjectStore("inventory", { keyPath: "oracleId" });
+        db.createObjectStore("cards", { keyPath: "oracleId" });
+        db.createObjectStore("inventory", { keyPath: "oracleId" });
 
-      const allocations = db.createObjectStore("allocations", { keyPath: "id" });
-      allocations.createIndex("byDeck", "deckId");
+        const allocations = db.createObjectStore("allocations", { keyPath: "id" });
+        allocations.createIndex("byDeck", "deckId");
+      }
+      if (oldVersion < 2) {
+        db.createObjectStore("folders", { keyPath: "id" });
+      }
     },
   });
   return dbPromise;
@@ -127,6 +134,35 @@ export const idbRepository: DeckRepository = {
         analysisSnapshot: null,
         updatedAt: new Date().toISOString(),
       });
+    }
+    await tx.done;
+  },
+
+  async setDeckFolder(deckId, folderId) {
+    const db = await getDb();
+    const deck = await db.get("decks", deckId);
+    if (!deck) return;
+    await db.put("decks", { ...deck, folderId });
+  },
+
+  async listFolders() {
+    const db = await getDb();
+    const folders = await db.getAll("folders");
+    return folders.sort(compareFolders);
+  },
+
+  async saveFolder(folder) {
+    const db = await getDb();
+    await db.put("folders", folder);
+  },
+
+  async deleteFolder(id) {
+    const db = await getDb();
+    const tx = db.transaction(["folders", "decks"], "readwrite");
+    await tx.objectStore("folders").delete(id);
+    const decks = tx.objectStore("decks");
+    for (const deck of await decks.getAll()) {
+      if (deck.folderId === id) await decks.put({ ...deck, folderId: null });
     }
     await tx.done;
   },
@@ -243,6 +279,11 @@ export const idbRepository: DeckRepository = {
     await db.delete("allocations", deckCardKey(deckId, oracleId));
   },
 };
+
+function compareFolders(a: DeckFolder, b: DeckFolder): number {
+  if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+  return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+}
 
 function toDeckCard(stored: StoredDeckCard): DeckCard {
   return { oracleId: stored.oracleId, quantity: stored.quantity };

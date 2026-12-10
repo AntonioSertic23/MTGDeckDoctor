@@ -228,6 +228,7 @@ export default function DeckDetailPage() {
         actions={
           <DeckActions
             deckId={deck.deck.id}
+            archidektId={deck.deck.archidekt?.id}
             ready={deck.deck.ready}
             disabled={actionsDisabled}
             onToggleReady={() =>

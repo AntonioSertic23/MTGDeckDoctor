@@ -1,6 +1,6 @@
 import { pickPrinting, type MatchMode } from "@/domain/import/match-printing";
 import { importDeck } from "@/domain/import/text-importer";
-import type { Card, Deck, DeckCard } from "@/domain/types";
+import type { ArchidektLink, Card, Deck, DeckCard } from "@/domain/types";
 import { resolveCardLookups } from "@/lib/cards/client";
 import { getCachedOrAnalyzeDeck } from "@/lib/decks/analyze-local";
 import { getRepository } from "@/lib/storage";
@@ -86,7 +86,7 @@ export async function resolveDecklistText(text: string): Promise<ResolveDecklist
  */
 export async function importAndSaveDeck(
   text: string,
-  options: { name?: string } = {},
+  options: { name?: string; folderId?: string | null; archidekt?: ArchidektLink | null } = {},
 ): Promise<ImportResult> {
   const resolved = await resolveDecklistText(text);
   const commanderName = resolved.resolvedCards.find(
@@ -103,6 +103,8 @@ export async function importAndSaveDeck(
     ready: false,
     createdAt: now,
     updatedAt: now,
+    folderId: options.folderId ?? null,
+    archidekt: options.archidekt ?? null,
   };
 
   await getRepository().createDeck(deck, resolved.cards);
@@ -125,7 +127,7 @@ export async function importAndSaveDeck(
 export async function replaceDeckList(
   deckId: string,
   text: string,
-  options: { name?: string } = {},
+  options: { name?: string; archidekt?: ArchidektLink } = {},
 ): Promise<ImportResult> {
   const existing = await getRepository().getDeck(deckId);
   if (!existing) throw new Error("Deck not found.");
@@ -140,6 +142,7 @@ export async function replaceDeckList(
         ? resolved.commanderOracleIds
         : existing.deck.commanderOracleIds,
     updatedAt: now,
+    archidekt: options.archidekt ?? existing.deck.archidekt ?? null,
   };
 
   await getRepository().updateDeck(deck);

@@ -4,6 +4,7 @@ import type {
   Deck,
   DeckAnalysisSnapshot,
   DeckCard,
+  DeckFolder,
   DeckWithCards,
   InventoryItem,
 } from "@/domain/types";
@@ -23,8 +24,16 @@ export interface DeckRepository {
   updateDeck(deck: Deck): Promise<void>;
   setDeckCards(deckId: string, cards: DeckCard[]): Promise<void>;
   deleteDeck(id: string): Promise<void>;
+  /** Move a deck between folders (null = unfiled) without bumping deck.updatedAt. */
+  setDeckFolder(deckId: string, folderId: string | null): Promise<void>;
   /** Persist diagnosis without bumping deck.updatedAt. */
   saveAnalysisSnapshot(deckId: string, snapshot: DeckAnalysisSnapshot): Promise<void>;
+
+  listFolders(): Promise<DeckFolder[]>;
+  /** Create or rename. */
+  saveFolder(folder: DeckFolder): Promise<void>;
+  /** Removes the folder; its decks become unfiled (never deleted). */
+  deleteFolder(id: string): Promise<void>;
 
   getCards(oracleIds: string[]): Promise<Card[]>;
   getAllCards(): Promise<Card[]>;

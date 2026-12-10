@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
  */
 export function DeckActions({
   deckId,
+  archidektId,
   ready,
   disabled,
   onToggleReady,
@@ -21,6 +22,8 @@ export function DeckActions({
   onDelete,
 }: {
   deckId: string;
+  /** Set for decks pulled in by the Archidekt sync. */
+  archidektId?: number | null;
   ready: boolean;
   disabled: boolean;
   onToggleReady: () => void;
@@ -56,6 +59,15 @@ export function DeckActions({
       </Button>
       <Menu
         items={[
+          ...(archidektId
+            ? [
+                {
+                  label: "Open on Archidekt",
+                  onSelect: () =>
+                    window.open(`https://archidekt.com/decks/${archidektId}`, "_blank", "noopener"),
+                },
+              ]
+            : []),
           { label: "Rename", onSelect: onRename, disabled },
           { label: "Compare with…", onSelect: onCompare },
           { label: "Export JSON", onSelect: onExport, disabled },

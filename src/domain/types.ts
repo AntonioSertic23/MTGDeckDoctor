@@ -132,6 +132,25 @@ export interface Deck {
    * changes; skipped on rename and on revisiting Home / deck pages.
    */
   analysisSnapshot?: DeckAnalysisSnapshot | null;
+  /** Folder on the Decks page. Null or missing = unfiled. */
+  folderId?: string | null;
+  /** Set when the list was pulled from Archidekt by the sync. */
+  archidekt?: ArchidektLink | null;
+}
+
+/** Links a local deck to its Archidekt original for re-sync. */
+export interface ArchidektLink {
+  id: number;
+  /** Archidekt's `updatedAt` for the version that was last imported. */
+  updatedAt: string;
+}
+
+/** A user-made group of decks on the Decks page. */
+export interface DeckFolder {
+  id: string;
+  name: string;
+  sortOrder: number;
+  createdAt: string;
 }
 
 /** Fingerprinted analysis payload stored with the deck. */

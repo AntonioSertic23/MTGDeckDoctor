@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Card, Deck, DeckWithCards, InventoryItem } from "@/domain/types";
+import type { Card, Deck, DeckFolder, DeckWithCards, InventoryItem } from "@/domain/types";
 import { resolveCardsByOracleIds } from "@/lib/cards/client";
 import { getRepository } from "@/lib/storage";
 
@@ -14,6 +14,7 @@ interface LibraryCache {
 interface ShelfCache {
   decks: Deck[];
   cards: Map<string, Card>;
+  folders: DeckFolder[];
 }
 
 let libraryCache: LibraryCache | null = null;
@@ -86,6 +87,7 @@ export function useDecks() {
 export function useDeckShelf() {
   const [decks, setDecks] = useState<Deck[]>(() => shelfCache?.decks ?? []);
   const [cards, setCards] = useState<Map<string, Card>>(() => shelfCache?.cards ?? new Map());
+  const [folders, setFolders] = useState<DeckFolder[]>(() => shelfCache?.folders ?? []);
   const [loading, setLoading] = useState(!shelfCache);
   const [error, setError] = useState<string | null>(null);
 
@@ -93,18 +95,19 @@ export function useDeckShelf() {
     try {
       setError(null);
       const repo = getRepository();
-      const list = await repo.listDecks();
+      const [list, folderList] = await Promise.all([repo.listDecks(), repo.listFolders()]);
       const commanderIds = [...new Set(list.flatMap((deck) => deck.commanderOracleIds))];
       const commanderCards = await repo.getCards(commanderIds);
       const cardMap = new Map(commanderCards.map((card) => [card.oracleId, card]));
-      rememberShelf({ decks: list, cards: cardMap });
+      rememberShelf({ decks: list, cards: cardMap, folders: folderList });
       setDecks(list);
       setCards(cardMap);
+      setFolders(folderList);
       setLoading(false);
 
       const withArt = await hydrateMissingArt(commanderIds, cardMap);
       if (withArt) {
-        rememberShelf({ decks: list, cards: withArt });
+        rememberShelf({ decks: list, cards: withArt, folders: folderList });
         setCards(withArt);
       }
     } catch (err) {
@@ -118,7 +121,24 @@ export function useDeckShelf() {
     void refresh();
   }, [refresh]);
 
-  return { decks, cards, loading, error, refresh };
+  /** Optimistic folder move; reloads and rethrows when the write fails. */
+  const moveDeck = useCallback(
+    async (deckId: string, folderId: string | null) => {
+      const apply = (list: Deck[]) =>
+        list.map((deck) => (deck.id === deckId ? { ...deck, folderId } : deck));
+      setDecks((current) => apply(current));
+      if (shelfCache) shelfCache = { ...shelfCache, decks: apply(shelfCache.decks) };
+      try {
+        await getRepository().setDeckFolder(deckId, folderId);
+      } catch (err) {
+        await refresh();
+        throw err;
+      }
+    },
+    [refresh],
+  );
+
+  return { decks, cards, folders, loading, error, refresh, moveDeck };
 }
 
 export function useDecksWithCards(enabled = true) {
