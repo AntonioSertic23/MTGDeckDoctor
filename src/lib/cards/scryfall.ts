@@ -276,6 +276,8 @@ interface ScryfallCard {
   legalities?: Record<string, string>;
   image_uris?: { normal?: string; large?: string; small?: string };
   card_faces?: ScryfallFace[];
+  edhrec_rank?: number | null;
+  game_changer?: boolean;
 }
 
 export function mapScryfallCard(raw: ScryfallCard): Card {
@@ -324,6 +326,8 @@ export function mapScryfallCard(raw: ScryfallCard): Card {
     },
     legalities: raw.legalities ?? {},
     updatedAt: new Date().toISOString(),
+    edhrecRank: typeof raw.edhrec_rank === "number" ? raw.edhrec_rank : null,
+    gameChanger: Boolean(raw.game_changer),
   };
 }
 

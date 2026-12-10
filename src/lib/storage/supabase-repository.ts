@@ -33,6 +33,9 @@ interface CardRow {
   price_eur: string | null;
   /** Added by supabase/add-price-tracking.sql. */
   price_eur_foil?: string | null;
+  /** Added by supabase/add-card-ranks.sql. */
+  edhrec_rank?: number | null;
+  game_changer?: boolean | null;
   legalities: Record<string, string>;
   updated_at: string;
 }
@@ -108,6 +111,13 @@ function toCard(row: CardRow): Card {
     prices: { usd: row.price_usd, eur: row.price_eur, eurFoil: row.price_eur_foil ?? null },
     legalities: row.legalities ?? {},
     updatedAt: row.updated_at,
+    // Missing key = column not there yet; null from the column = "fetched, no rank" only when
+    // game_changer was also written, otherwise treat it as never fetched.
+    edhrecRank:
+      row.edhrec_rank === undefined || (row.edhrec_rank === null && row.game_changer == null)
+        ? undefined
+        : row.edhrec_rank,
+    gameChanger: row.game_changer ?? undefined,
   };
 }
 
@@ -132,6 +142,9 @@ function fromCard(card: Card): CardRow {
     price_usd: card.prices.usd,
     price_eur: card.prices.eur,
     ...(priceTracking.cardFoilColumn ? { price_eur_foil: card.prices.eurFoil ?? null } : {}),
+    ...(priceTracking.cardRankColumns && card.edhrecRank !== undefined
+      ? { edhrec_rank: card.edhrecRank, game_changer: card.gameChanger ?? false }
+      : {}),
     legalities: card.legalities,
     updated_at: card.updatedAt || new Date().toISOString(),
   };
@@ -142,7 +155,7 @@ function fromCard(card: Card): CardRow {
  * runs. The first "unknown column" error switches the matching feature off
  * for this session instead of failing the whole write.
  */
-const priceTracking = { cardFoilColumn: true, inventoryDetailColumns: true };
+const priceTracking = { cardFoilColumn: true, inventoryDetailColumns: true, cardRankColumns: true };
 
 /** Same idea for supabase/add-folders-archidekt.sql. */
 const deckLinks = { columns: true };
@@ -496,8 +509,16 @@ export const supabaseRepository: DeckRepository = {
       let { error } = await supabase.from("cards").upsert(chunk.map(fromCard), {
         onConflict: "oracle_id",
       });
-      if (error && priceTracking.cardFoilColumn && isMissingColumnError(error)) {
-        priceTracking.cardFoilColumn = false;
+      // Each optional column group switches off on its own "unknown column" error.
+      for (let attempt = 0; attempt < 2 && error && isMissingColumnError(error); attempt += 1) {
+        const message = error.message ?? "";
+        if (priceTracking.cardRankColumns && /edhrec_rank|game_changer/.test(message)) {
+          priceTracking.cardRankColumns = false;
+        } else if (priceTracking.cardFoilColumn) {
+          priceTracking.cardFoilColumn = false;
+        } else {
+          break;
+        }
         ({ error } = await supabase.from("cards").upsert(chunk.map(fromCard), {
           onConflict: "oracle_id",
         }));

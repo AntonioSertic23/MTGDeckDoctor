@@ -24,7 +24,7 @@ import { ExplainTab } from "@/components/deck/explain-tab";
 import { HealthHistoryChart } from "@/components/deck/health-history";
 import { NotesTab } from "@/components/deck/notes-tab";
 import { OverviewTab } from "@/components/deck/overview-tab";
-import { copyDeckToArchidektClipboard, exportDecksToFile } from "@/lib/decks/file-io";
+import { copyDeckToArchidektClipboard, exportDecksToFile, openDeckInArchidekt } from "@/lib/decks/file-io";
 import { cn } from "@/lib/utils";
 
 const TABS = [
@@ -174,6 +174,14 @@ export default function DeckDetailPage() {
     });
   }
 
+  function openArchidekt() {
+    if (!deck) return;
+    // Not inside startBusy: the new tab must open in the same click, or popup blockers stop it.
+    openDeckInArchidekt(deck.deck.id).catch((err: unknown) =>
+      toast(err instanceof Error ? err.message : "Could not open Archidekt.", { tone: "error" }),
+    );
+  }
+
   function runReanalyze() {
     startBusy(async () => {
       try {
@@ -238,6 +246,7 @@ export default function DeckDetailPage() {
               )
             }
             onCopyArchidekt={copyArchidekt}
+            onOpenArchidekt={openArchidekt}
             onRename={() => void renameDeck()}
             onCompare={() => router.push(`/decks/compare?a=${deck.deck.id}`)}
             onExport={exportDeckJson}

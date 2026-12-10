@@ -98,7 +98,10 @@ function nextPageUrl(next: string | null): string | null {
   }
 }
 
-/** Every public deck of a user, with the name of the folder it sits in. */
+/**
+ * Every public deck of a user: one request per page of ~60 decks. Folder names are
+ * looked up separately (getFolderNames), only for the decks that need them.
+ */
 export async function listUserDecks(username: string): Promise<ArchidektDeckSummary[]> {
   const rows: V3Page["results"] = [];
   let url: string | null = `${BASE}/decks/v3/?ownerUsername=${encodeURIComponent(username)}`;
@@ -112,31 +115,36 @@ export async function listUserDecks(username: string): Promise<ArchidektDeckSumm
     url = nextPageUrl(data.next);
   }
 
-  const folderIds = [...new Set(rows.map((r) => r.parentFolderId).filter((id): id is number => id != null))];
-  const folderNames = new Map<number, string | null>();
-  const queue = [...folderIds];
-  await Promise.all(
-    Array.from({ length: Math.min(FOLDER_CONCURRENCY, queue.length) }, async () => {
-      for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
-        try {
-          const folder = await getJson<FolderResponse>(`${BASE}/decks/folders/${id}/`);
-          // The root folder ("Home") has no parent: its decks count as unfiled.
-          folderNames.set(id, folder.parentFolder ? folder.name : null);
-        } catch {
-          folderNames.set(id, null);
-        }
-      }
-    }),
-  );
-
   return rows
     .filter((row) => !row.private)
     .map((row) => ({
       id: row.id,
       name: row.name,
       updatedAt: row.updatedAt,
-      folderName: row.parentFolderId != null ? (folderNames.get(row.parentFolderId) ?? null) : null,
+      folderId: row.parentFolderId ?? null,
     }));
+}
+
+/**
+ * Archidekt folder id → name. The root folder ("Home") and folders that fail to
+ * load map to null: their decks count as unfiled.
+ */
+export async function getFolderNames(ids: number[]): Promise<Record<number, string | null>> {
+  const names: Record<number, string | null> = {};
+  const queue = [...new Set(ids)];
+  await Promise.all(
+    Array.from({ length: Math.min(FOLDER_CONCURRENCY, queue.length) }, async () => {
+      for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+        try {
+          const folder = await getJson<FolderResponse>(`${BASE}/decks/folders/${id}/`);
+          names[id] = folder.parentFolder ? folder.name : null;
+        } catch {
+          names[id] = null;
+        }
+      }
+    }),
+  );
+  return names;
 }
 
 interface RawDeck {

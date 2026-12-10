@@ -3,7 +3,8 @@ import {
   type ArchidektDeck,
   type ArchidektDeckSummary,
 } from "@/domain/import/archidekt-deck";
-import type { ArchidektLink, Deck, DeckFolder } from "@/domain/types";
+import { planArchidektSync } from "@/domain/import/archidekt-sync-plan";
+import type { ArchidektLink, DeckFolder } from "@/domain/types";
 import { importAndSaveDeck, replaceDeckList } from "@/lib/decks/import-and-save";
 import { invalidateStoredCardCaches } from "@/lib/hooks/use-repository";
 import { getRepository } from "@/lib/storage";
@@ -20,6 +21,11 @@ export interface ArchidektSyncResult {
   unresolved: { name: string; cards: string[] }[];
   /** Linked local decks that are no longer public on Archidekt (left untouched). */
   missingRemotely: string[];
+  /**
+   * True when storage dropped the Archidekt links (Supabase without
+   * add-folders-archidekt.sql). Every sync would then re-import every deck.
+   */
+  linksNotSaved: boolean;
 }
 
 export type SyncProgress = (progress: { done: number; total: number; deckName: string }) => void;
@@ -42,24 +48,31 @@ async function fetchArchidektDeck(id: number): Promise<ArchidektDeck> {
   return data.deck;
 }
 
-function sameName(a: string, b: string): boolean {
-  return a.localeCompare(b, undefined, { sensitivity: "base" }) === 0;
-}
-
-function isNewer(remote: string, local: string | undefined): boolean {
-  if (!local) return true;
-  const remoteTime = Date.parse(remote);
-  const localTime = Date.parse(local);
-  if (Number.isNaN(remoteTime) || Number.isNaN(localTime)) return remote !== local;
-  return remoteTime > localTime;
+/** Folder names for the given ids; failures leave decks unfiled instead of failing the sync. */
+async function fetchFolderNames(ids: number[]): Promise<Map<number, string | null>> {
+  const unique = [...new Set(ids)];
+  const names = new Map<number, string | null>();
+  for (let i = 0; i < unique.length; i += 100) {
+    const chunk = unique.slice(i, i + 100);
+    try {
+      const data = await getJson<{ names: Record<string, string | null> }>(
+        `/api/archidekt/folders?ids=${chunk.join(",")}`,
+      );
+      for (const id of chunk) names.set(id, data.names[id] ?? null);
+    } catch {
+      for (const id of chunk) names.set(id, null);
+    }
+  }
+  return names;
 }
 
 /**
- * Pulls every public deck of an Archidekt user into local storage:
- * - new decks are imported into a folder named like their Archidekt folder,
- * - linked decks are re-imported when Archidekt has a newer version,
- * - unlinked local decks with the same name are linked instead of duplicated.
- * Local folder moves, "ready" and play counters are kept. Nothing is deleted.
+ * Pulls every public deck of an Archidekt user into local storage.
+ *
+ * One request lists the decks with their last-change time. Only decks that are
+ * new, newer on Archidekt, or about to be linked are downloaded and re-analysed;
+ * the rest are skipped. Local folder moves, renames, "ready" and play counters
+ * are kept. Nothing is deleted.
  */
 export async function syncArchidekt(
   username: string,
@@ -72,26 +85,32 @@ export async function syncArchidekt(
     repo.listFolders(),
   ]);
 
+  const plan = planArchidektSync(remote, localDecks);
   const result: ArchidektSyncResult = {
     added: 0,
     updated: 0,
     linked: 0,
-    unchanged: 0,
+    unchanged: plan.unchanged,
     failed: [],
     unresolved: [],
-    missingRemotely: [],
+    missingRemotely: plan.missingRemotely,
+    linksNotSaved: false,
   };
 
-  const byArchidektId = new Map<number, Deck>();
-  for (const deck of localDecks) {
-    if (deck.archidekt) byArchidektId.set(deck.archidekt.id, deck);
-  }
-  const unlinked = localDecks.filter((deck) => !deck.archidekt);
+  const total = plan.update.length + plan.link.length + plan.add.length;
+  if (total === 0) return result;
+
+  const folderNames = await fetchFolderNames(
+    plan.add.map((deck) => deck.folderId).filter((id): id is number => id != null),
+  );
   const knownFolders: DeckFolder[] = [...folders];
 
-  async function folderFor(name: string | null): Promise<string | null> {
+  async function localFolderFor(archidektFolderId: number | null): Promise<string | null> {
+    const name = archidektFolderId != null ? folderNames.get(archidektFolderId) : null;
     if (!name) return null;
-    const existing = knownFolders.find((folder) => sameName(folder.name, name));
+    const existing = knownFolders.find(
+      (folder) => folder.name.localeCompare(name, undefined, { sensitivity: "base" }) === 0,
+    );
     if (existing) return existing.id;
     const folder: DeckFolder = {
       id: createId(),
@@ -104,54 +123,61 @@ export async function syncArchidekt(
     return folder.id;
   }
 
-  const remoteIds = new Set(remote.map((deck) => deck.id));
-  for (const deck of localDecks) {
-    if (deck.archidekt && !remoteIds.has(deck.archidekt.id)) result.missingRemotely.push(deck.name);
-  }
+  type Job = { summary: ArchidektDeckSummary; run: (text: string, link: ArchidektLink) => Promise<string[]> };
+  const jobs: Job[] = [
+    ...plan.update.map(({ remote: summary, local }) => ({
+      summary,
+      // Keep the local name: the user may have renamed it here.
+      run: async (text: string, link: ArchidektLink) => {
+        const { unresolved } = await replaceDeckList(local.id, text, { archidekt: link });
+        result.updated += 1;
+        return unresolved;
+      },
+    })),
+    ...plan.link.map(({ remote: summary, local }) => ({
+      summary,
+      run: async (text: string, link: ArchidektLink) => {
+        const { unresolved } = await replaceDeckList(local.id, text, { archidekt: link });
+        result.linked += 1;
+        return unresolved;
+      },
+    })),
+    ...plan.add.map((summary) => ({
+      summary,
+      run: async (text: string, link: ArchidektLink) => {
+        const { unresolved } = await importAndSaveDeck(text, {
+          name: summary.name,
+          folderId: await localFolderFor(summary.folderId),
+          archidekt: link,
+        });
+        result.added += 1;
+        return unresolved;
+      },
+    })),
+  ];
 
-  let done = 0;
-  for (const summary of remote) {
-    onProgress?.({ done, total: remote.length, deckName: summary.name });
-    const link: ArchidektLink = { id: summary.id, updatedAt: summary.updatedAt };
-
+  for (const [index, { summary, run }] of jobs.entries()) {
+    onProgress?.({ done: index, total, deckName: summary.name });
     try {
-      const linked = byArchidektId.get(summary.id);
-      const adoptIndex = linked ? -1 : unlinked.findIndex((deck) => sameName(deck.name, summary.name));
-
-      if (linked && !isNewer(summary.updatedAt, linked.archidekt?.updatedAt)) {
-        result.unchanged += 1;
-      } else {
-        const text = archidektDeckToText(await fetchArchidektDeck(summary.id));
-        if (!text) throw new Error("The deck has no cards on Archidekt.");
-
-        let unresolved: string[];
-        if (linked) {
-          // Keep the local name: the user may have renamed it here.
-          ({ unresolved } = await replaceDeckList(linked.id, text, { archidekt: link }));
-          result.updated += 1;
-        } else if (adoptIndex >= 0) {
-          const [adopted] = unlinked.splice(adoptIndex, 1);
-          ({ unresolved } = await replaceDeckList(adopted.id, text, { archidekt: link }));
-          result.linked += 1;
-        } else {
-          ({ unresolved } = await importAndSaveDeck(text, {
-            name: summary.name,
-            folderId: await folderFor(summary.folderName),
-            archidekt: link,
-          }));
-          result.added += 1;
-        }
-        if (unresolved.length > 0) result.unresolved.push({ name: summary.name, cards: unresolved });
-      }
+      const text = archidektDeckToText(await fetchArchidektDeck(summary.id));
+      if (!text) throw new Error("The deck has no cards on Archidekt.");
+      const unresolved = await run(text, { id: summary.id, updatedAt: summary.updatedAt });
+      if (unresolved.length > 0) result.unresolved.push({ name: summary.name, cards: unresolved });
     } catch (err) {
       result.failed.push({
         name: summary.name,
         error: err instanceof Error ? err.message : "Import failed.",
       });
     }
-    done += 1;
   }
-  onProgress?.({ done, total: remote.length, deckName: "" });
+  onProgress?.({ done: total, total, deckName: "" });
+
+  // If storage silently dropped the links, the next sync would redo everything.
+  const synced = result.added + result.updated + result.linked;
+  if (synced > 0) {
+    const after = await repo.listDecks();
+    result.linksNotSaved = !after.some((deck) => deck.archidekt);
+  }
 
   invalidateStoredCardCaches();
   return result;
@@ -172,6 +198,10 @@ export function summarizeSync(result: ArchidektSyncResult): string {
   if (unresolvedCount) text += ` ${unresolvedCount} card name(s) could not be resolved.`;
   if (result.missingRemotely.length) {
     text += ` No longer on Archidekt (kept here): ${result.missingRemotely.join(", ")}.`;
+  }
+  if (result.linksNotSaved) {
+    text +=
+      " Links to Archidekt were not saved, so the next sync will re-import everything. Run supabase/add-folders-archidekt.sql in Supabase.";
   }
   return text;
 }

@@ -260,14 +260,14 @@ function DecksShelf() {
   async function runSync() {
     const username = archidektUser || (await askArchidektUser());
     if (!username) return;
-    setSyncStatus("Contacting Archidekt…");
+    setSyncStatus("Checking Archidekt for changes…");
     try {
       const result = await syncArchidekt(username, ({ done, total, deckName }) =>
-        setSyncStatus(total > 0 && deckName ? `Syncing ${done + 1}/${total}: ${deckName}` : "Finishing…"),
+        setSyncStatus(total > 0 && deckName ? `Importing changed deck ${done + 1}/${total}: ${deckName}` : "Finishing…"),
       );
       await refresh();
       toast(summarizeSync(result), {
-        tone: result.failed.length > 0 ? "error" : "success",
+        tone: result.failed.length > 0 || result.linksNotSaved ? "error" : "success",
         durationMs: 9000,
       });
     } catch (err) {

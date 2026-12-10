@@ -35,8 +35,8 @@ export interface ArchidektDeckSummary {
   id: number;
   name: string;
   updatedAt: string;
-  /** Name of the Archidekt folder the deck sits in; null for the root ("Home"). */
-  folderName: string | null;
+  /** Archidekt folder id; resolve names with `/api/archidekt/folders`. */
+  folderId: number | null;
 }
 
 /**

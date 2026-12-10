@@ -1,6 +1,10 @@
 import type { Card, Deck, DeckCard, DeckFolder, DeckWithCards, InventoryItem } from "@/domain/types";
 import { classifyCard } from "@/domain/cards/classifier";
-import { formatArchidektDecklist } from "@/domain/export/archidekt-text";
+import {
+  archidektOpenUrl,
+  formatArchidektDecklist,
+  type ArchidektExportEntry,
+} from "@/domain/export/archidekt-text";
 import { normalizeDeck } from "@/domain/decks/normalize";
 import { getRepository } from "@/lib/storage";
 
@@ -64,8 +68,8 @@ export async function exportDecksToFile(deckIds?: string[]): Promise<void> {
   downloadJson(name, payload);
 }
 
-/** Copy one deck as Archidekt plain text to the clipboard (for paste-import). */
-export async function copyDeckToArchidektClipboard(deckId: string): Promise<void> {
+/** A deck's cards in export form, with the commander kept even if missing from the list. */
+async function loadExportEntries(deckId: string): Promise<{ entries: ArchidektExportEntry[]; commanderIds: string[] }> {
   const repo = getRepository();
   const deck = await repo.getDeck(deckId);
   if (!deck) throw new Error("Deck not found.");
@@ -77,7 +81,7 @@ export async function copyDeckToArchidektClipboard(deckId: string): Promise<void
   const cards = await repo.getCards([...new Set(oracleIds)]);
   const byId = new Map(cards.map((c) => [c.oracleId, c]));
 
-  const entries = deck.cards
+  const entries: ArchidektExportEntry[] = deck.cards
     .map((deckCard) => {
       const card = byId.get(deckCard.oracleId);
       if (!card) return null;
@@ -104,8 +108,36 @@ export async function copyDeckToArchidektClipboard(deckId: string): Promise<void
     }
   }
 
-  const text = formatArchidektDecklist(entries, deck.deck.commanderOracleIds);
-  await navigator.clipboard.writeText(text);
+  return { entries, commanderIds: deck.deck.commanderOracleIds };
+}
+
+/** Copy one deck as Archidekt plain text to the clipboard (for paste-import). */
+export async function copyDeckToArchidektClipboard(deckId: string): Promise<void> {
+  const { entries, commanderIds } = await loadExportEntries(deckId);
+  await navigator.clipboard.writeText(formatArchidektDecklist(entries, commanderIds));
+}
+
+/**
+ * Opens the deck in Archidekt's sandbox in a new tab (same link format EDHREC
+ * uses). Call it straight from a click: the tab opens before the deck loads,
+ * so popup blockers allow it.
+ */
+export async function openDeckInArchidekt(deckId: string): Promise<void> {
+  const tab = window.open("about:blank", "_blank");
+  try {
+    const { entries, commanderIds } = await loadExportEntries(deckId);
+    if (entries.length === 0) throw new Error("This deck has no cards to send.");
+    const url = archidektOpenUrl(entries, commanderIds);
+    if (tab) {
+      tab.opener = null;
+      tab.location.href = url;
+    } else {
+      window.location.href = url;
+    }
+  } catch (err) {
+    tab?.close();
+    throw err;
+  }
 }
 
 /** Import decks/cards from a previously exported JSON file into active storage. */
