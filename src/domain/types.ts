@@ -112,6 +112,13 @@ export interface Card {
   prices: CardPrices;
   legalities: Record<string, string>;
   updatedAt: string;
+  /**
+   * Popularity on EDHREC (1 = most played). Null when Scryfall has none;
+   * undefined when the card was cached before ranks were stored.
+   */
+  edhrecRank?: number | null;
+  /** On the official Commander "Game Changers" list (brackets). */
+  gameChanger?: boolean;
 }
 
 export type DeckFormat = "commander" | "other";

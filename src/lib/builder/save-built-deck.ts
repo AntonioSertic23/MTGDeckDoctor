@@ -1,4 +1,5 @@
-import type { CollectionBuildResult } from "@/domain/builder/from-collection";
+import { themeOptionsFor, type CollectionBuildResult } from "@/domain/builder/from-collection";
+import { BRACKET_LABELS } from "@/domain/builder/quotas";
 import type { Deck, DeckCard } from "@/domain/types";
 import { getCachedOrAnalyzeDeck } from "@/lib/decks/analyze-local";
 import { getRepository } from "@/lib/storage";
@@ -38,9 +39,11 @@ export async function saveBuiltDeck(result: CollectionBuildResult): Promise<stri
 }
 
 function notesFor(result: CollectionBuildResult): string {
+  const theme = result.focusTheme ? themeOptionsFor(result.commander).find((t) => t.id === result.focusTheme) : null;
+  const setup = `${BRACKET_LABELS[result.bracket]} power level${theme ? `, focused on ${theme.label}` : ""}`;
   if (result.gaps.length === 0) {
-    return `Built from collection (${result.totalCards} cards). All role quotas met.`;
+    return `Built from collection (${result.totalCards} cards, ${setup}). All role quotas met.`;
   }
   const gaps = result.gaps.map((g) => `${g.label} ${g.have}/${g.want}`).join(", ");
-  return `Built from collection (${result.totalCards} cards). Still short: ${gaps}.`;
+  return `Built from collection (${result.totalCards} cards, ${setup}). Still short: ${gaps}.`;
 }

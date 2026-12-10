@@ -27,6 +27,25 @@ export const BUILD_QUOTA_LABELS: Record<BuildQuotaId, string> = {
   WIN_CONDITION: "Win conditions",
 };
 
+/** Commander power level, after the official bracket system (simplified to three steps). */
+export type Bracket = "casual" | "focused" | "optimized";
+
+export const BRACKET_LABELS: Record<Bracket, string> = {
+  casual: "Casual",
+  focused: "Focused",
+  optimized: "Optimized",
+};
+
+export const BRACKET_HINTS: Record<Bracket, string> = {
+  casual: "No Game Changers, few tutors",
+  focused: "Up to 3 Game Changers",
+  optimized: "Game Changers and tutors welcome, tighter mana",
+};
+
+export function isBracket(value: string): value is Bracket {
+  return value === "casual" || value === "focused" || value === "optimized";
+}
+
 export interface BuildQuotas {
   deckSize: number;
   lands: number;
@@ -47,7 +66,7 @@ export const BUILD_TARGETS = {
  * Role targets tuned to the commander (CMC, colours, themes) instead of a
  * one-size-fits-all package.
  */
-export function quotasForCommander(commander: Card): BuildQuotas {
+export function quotasForCommander(commander: Card, bracket: Bracket = "focused"): BuildQuotas {
   const t = DEFAULT_THRESHOLDS;
   const mv = commander.manaValue;
   const identity = new Set(commander.colorIdentity);
@@ -112,6 +131,13 @@ export function quotasForCommander(commander: Card): BuildQuotas {
   }
   if (roles.has("CARD_DRAW")) {
     cardDraw = Math.max(8, cardDraw - 1);
+  }
+
+  // Stronger tables: leaner mana base, more ways to interact.
+  if (bracket === "optimized") {
+    lands = clamp(lands - 1, t.minLands, t.maxLands);
+    ramp = clamp(ramp + 1, t.minRamp, t.maxRamp);
+    interaction += 2;
   }
 
   return {

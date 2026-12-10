@@ -52,6 +52,9 @@ alter table public.decks add column if not exists times_brought integer not null
 alter table public.decks add column if not exists times_played integer not null default 0;
 -- Price tracking (same as supabase/add-price-tracking.sql):
 alter table public.cards add column if not exists price_eur_foil text;
+-- Builder popularity (same as supabase/add-card-ranks.sql):
+alter table public.cards add column if not exists edhrec_rank integer;
+alter table public.cards add column if not exists game_changer boolean;
 
 create index if not exists decks_user_id_idx on public.decks (user_id);
 

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildDeckFromCollection, isCommanderCandidate } from "@/domain/builder/from-collection";
+import {
+  buildDeckFromCollection,
+  isCommanderCandidate,
+  suggestSwaps,
+  themeOptionsFor,
+} from "@/domain/builder/from-collection";
 import { quotasForCommander } from "@/domain/builder/quotas";
 import type { Card } from "@/domain/types";
 
@@ -272,5 +277,155 @@ describe("isCommanderCandidate", () => {
         }),
       ),
     ).toBe(false);
+  });
+});
+
+describe("smarter building", () => {
+  const plains = card({
+    oracleId: "plains",
+    name: "Plains",
+    typeLine: "Basic Land — Plains",
+    oracleText: "({T}: Add {W}.)",
+    manaCost: "",
+    manaValue: 0,
+    colors: [],
+    colorIdentity: [],
+    producedMana: ["W"],
+    power: null,
+    toughness: null,
+  });
+  const swamp = card({ ...plains, oracleId: "swamp", name: "Swamp", typeLine: "Basic Land — Swamp", producedMana: ["B"] });
+  const basics = [plains, swamp];
+
+  const commander = card({
+    oracleId: "cmd",
+    name: "Orzhov Commander",
+    typeLine: "Legendary Creature — Cleric",
+    manaCost: "{2}{W}{B}",
+    manaValue: 4,
+    oracleText: "Whenever you gain life, create a 1/1 white Spirit creature token with flying.",
+    colors: ["W", "B"],
+    colorIdentity: ["W", "B"],
+  });
+
+  function spells(prefix: string, count: number, extra: Partial<Card>): Card[] {
+    return Array.from({ length: count }, (_, i) =>
+      card({
+        oracleId: `${prefix}-${i}`,
+        name: `${prefix} ${i}`,
+        typeLine: "Sorcery",
+        manaCost: "{1}{W}",
+        manaValue: 2,
+        colors: ["W"],
+        colorIdentity: ["W"],
+        power: null,
+        toughness: null,
+        oracleText: "",
+        ...extra,
+      }),
+    );
+  }
+
+  const ramp = spells("ramp", 20, {
+    typeLine: "Artifact",
+    oracleText: "{T}: Add {W}.",
+    manaCost: "{2}",
+    colorIdentity: [],
+  }).map((c, i) => ({ ...c, edhrecRank: (i + 1) * 1000 }));
+  const draw = spells("draw", 14, { oracleText: "Draw two cards." });
+  const removal = spells("kill", 12, { typeLine: "Instant", oracleText: "Destroy target creature.", manaCost: "{1}{B}", colorIdentity: ["B"] });
+  const wipes = spells("wipe", 4, { oracleText: "Destroy all creatures.", manaCost: "{2}{W}{W}", manaValue: 4 });
+  const tokens = spells("token", 25, { oracleText: "Create two 1/1 white Soldier creature tokens.", manaCost: "{2}{W}", manaValue: 3 });
+  const lifegain = spells("life", 25, { oracleText: "You gain 4 life.", manaCost: "{1}{W}", manaValue: 2 });
+  const cheap = spells("cheap", 30, { typeLine: "Creature — Human", oracleText: "", power: "2", toughness: "2" });
+  const pricey = spells("pricey", 30, {
+    typeLine: "Creature — Giant",
+    oracleText: "",
+    manaCost: "{6}{W}",
+    manaValue: 7,
+    power: "4",
+    toughness: "4",
+  });
+  const changers = spells("gc", 6, { oracleText: "Draw a card.", manaCost: "{W}", manaValue: 1 }).map((c, i) => ({
+    ...c,
+    name: `Changer ${i}`,
+    gameChanger: true,
+    edhrecRank: 5,
+  }));
+
+  const pool = [commander, ...ramp, ...draw, ...removal, ...wipes, ...tokens, ...lifegain, ...cheap, ...pricey, ...changers];
+  const owned = pool.map((c) => ({ card: c, quantity: 1 }));
+  const ids = (result: ReturnType<typeof buildDeckFromCollection>) => new Set(result.cards.map((c) => c.card.oracleId));
+
+  it("reaches 100 cards with unlimited basics split by colour pips", () => {
+    const result = buildDeckFromCollection(commander, owned, { basics });
+    expect(result.totalCards).toBe(100);
+    const plainsCount = result.cards.find((c) => c.card.oracleId === "plains")?.quantity ?? 0;
+    const swampCount = result.cards.find((c) => c.card.oracleId === "swamp")?.quantity ?? 0;
+    expect(plainsCount).toBeGreaterThan(swampCount);
+    expect(swampCount).toBeGreaterThan(0);
+    expect(result.cards.every((c) => c.reason.length > 0)).toBe(true);
+  });
+
+  it("prefers better-ranked cards for the same role", () => {
+    const result = buildDeckFromCollection(commander, owned, { basics });
+    const pickedRamp = ramp.filter((c) => ids(result).has(c.oracleId)).map((c) => c.edhrecRank ?? 0);
+    const skippedRamp = ramp.filter((c) => !ids(result).has(c.oracleId)).map((c) => c.edhrecRank ?? 0);
+    expect(skippedRamp.length).toBeGreaterThan(0);
+    expect(Math.max(...pickedRamp)).toBeLessThan(Math.min(...skippedRamp));
+  });
+
+  it("no longer favours expensive cards", () => {
+    // Without themed cards, the free slots go to plain creatures: cheap ones must win.
+    const plain = owned.filter((o) => !/^(token|life)-/.test(o.card.oracleId));
+    const result = buildDeckFromCollection(commander, plain, { basics });
+    const count = (prefix: string) => result.cards.filter((c) => c.card.oracleId.startsWith(prefix)).length;
+    expect(count("cheap-")).toBeGreaterThan(10);
+    expect(count("pricey-")).toBeLessThan(count("cheap-"));
+    expect(result.averageManaValue).toBeLessThan(4);
+  });
+
+  it("follows the power level for Game Changers", () => {
+    const count = (bracket: "casual" | "focused" | "optimized") =>
+      buildDeckFromCollection(commander, owned, { basics, bracket }).gameChangers;
+    expect(count("casual")).toBe(0);
+    expect(count("focused")).toBe(3);
+    expect(count("optimized")).toBe(6);
+  });
+
+  it("keeps locked cards and never picks excluded ones", () => {
+    const worstRamp = ramp[19].oracleId;
+    const bestRamp = ramp[0].oracleId;
+    const result = buildDeckFromCollection(commander, owned, {
+      basics,
+      locked: [worstRamp, "pricey-0"],
+      excluded: [bestRamp],
+    });
+    expect(ids(result).has(worstRamp)).toBe(true);
+    expect(ids(result).has("pricey-0")).toBe(true);
+    expect(ids(result).has(bestRamp)).toBe(false);
+    expect(result.cards.find((c) => c.card.oracleId === worstRamp)?.slot).toBe("LOCKED");
+    expect(result.totalCards).toBe(100);
+  });
+
+  it("leans into the chosen theme", () => {
+    const count = (focusTheme: "TOKENS" | "LIFEGAIN", prefix: string) =>
+      buildDeckFromCollection(commander, owned, { basics, focusTheme }).cards.filter((c) =>
+        c.card.oracleId.startsWith(prefix),
+      ).length;
+    expect(count("TOKENS", "token-")).toBeGreaterThan(count("LIFEGAIN", "token-"));
+    expect(count("LIFEGAIN", "life-")).toBeGreaterThan(count("TOKENS", "life-"));
+    expect(themeOptionsFor(commander).map((t) => t.id)).toEqual(expect.arrayContaining(["TOKENS", "LIFEGAIN"]));
+  });
+
+  it("suggests same-role swaps that are not already in the list", () => {
+    const result = buildDeckFromCollection(commander, owned, { basics });
+    const pickedRamp = result.cards.find((c) => c.slot === "RAMP")!;
+    const swaps = suggestSwaps(result, pickedRamp.card.oracleId, owned, { basics });
+    expect(swaps.length).toBeGreaterThan(0);
+    for (const swap of swaps) {
+      expect(swap.card.oracleId.startsWith("ramp-")).toBe(true);
+      expect(ids(result).has(swap.card.oracleId)).toBe(false);
+    }
   });
 });
