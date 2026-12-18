@@ -3,7 +3,7 @@ import {
   type ArchidektDeck,
   type ArchidektDeckSummary,
 } from "@/domain/import/archidekt-deck";
-import { planArchidektSync } from "@/domain/import/archidekt-sync-plan";
+import { planArchidektSync, type ArchidektSyncOptions } from "@/domain/import/archidekt-sync-plan";
 import type { ArchidektLink, DeckFolder } from "@/domain/types";
 import { importAndSaveDeck, replaceDeckList } from "@/lib/decks/import-and-save";
 import { invalidateStoredCardCaches } from "@/lib/hooks/use-repository";
@@ -71,12 +71,13 @@ async function fetchFolderNames(ids: number[]): Promise<Map<number, string | nul
  *
  * One request lists the decks with their last-change time. Only decks that are
  * new, newer on Archidekt, or about to be linked are downloaded and re-analysed;
- * the rest are skipped. Local folder moves, renames, "ready" and play counters
- * are kept. Nothing is deleted.
+ * the rest are skipped; `force` re-imports every linked deck. Local folder moves,
+ * renames, "ready" and play counters are kept. Nothing is deleted.
  */
 export async function syncArchidekt(
   username: string,
   onProgress?: SyncProgress,
+  options: ArchidektSyncOptions = {},
 ): Promise<ArchidektSyncResult> {
   const repo = getRepository();
   const [remote, localDecks, folders] = await Promise.all([
@@ -85,7 +86,7 @@ export async function syncArchidekt(
     repo.listFolders(),
   ]);
 
-  const plan = planArchidektSync(remote, localDecks);
+  const plan = planArchidektSync(remote, localDecks, options);
   const result: ArchidektSyncResult = {
     added: 0,
     updated: 0,

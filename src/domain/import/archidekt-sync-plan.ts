@@ -27,11 +27,20 @@ export function isNewerOnArchidekt(remote: string, local: string | undefined): b
   return remoteTime > localTime;
 }
 
+export interface ArchidektSyncOptions {
+  /** Re-import every linked deck, changed or not (e.g. after an importer fix). */
+  force?: boolean;
+}
+
 /**
  * Decides per Archidekt deck what the sync must do, from the deck list alone (one
  * request). Only `add`, `update` and `link` need the full deck fetched.
  */
-export function planArchidektSync(remote: ArchidektDeckSummary[], localDecks: Deck[]): ArchidektSyncPlan {
+export function planArchidektSync(
+  remote: ArchidektDeckSummary[],
+  localDecks: Deck[],
+  options: ArchidektSyncOptions = {},
+): ArchidektSyncPlan {
   const plan: ArchidektSyncPlan = { add: [], update: [], link: [], unchanged: 0, missingRemotely: [] };
 
   const byArchidektId = new Map<number, Deck>();
@@ -43,7 +52,7 @@ export function planArchidektSync(remote: ArchidektDeckSummary[], localDecks: De
   for (const summary of remote) {
     const linked = byArchidektId.get(summary.id);
     if (linked) {
-      if (isNewerOnArchidekt(summary.updatedAt, linked.archidekt?.updatedAt)) {
+      if (options.force || isNewerOnArchidekt(summary.updatedAt, linked.archidekt?.updatedAt)) {
         plan.update.push({ remote: summary, local: linked });
       } else {
         plan.unchanged += 1;
