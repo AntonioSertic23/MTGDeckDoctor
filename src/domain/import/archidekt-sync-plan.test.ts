@@ -51,6 +51,15 @@ describe("planArchidektSync", () => {
     expect(plan.missingRemotely).toEqual(["Gone From Archidekt"]);
   });
 
+  it("re-imports every linked deck when forced", () => {
+    const remotes = [remote(1, "A", "2026-01-01T00:00:00Z"), remote(2, "B", "2026-01-01T00:00:00Z")];
+    const locals = remotes.map((r) => local(`l${r.id}`, r.name, { id: r.id, updatedAt: r.updatedAt }));
+    expect(planArchidektSync(remotes, locals).unchanged).toBe(2);
+    const plan = planArchidektSync(remotes, locals, { force: true });
+    expect(plan.update.map((u) => u.remote.id)).toEqual([1, 2]);
+    expect(plan.unchanged).toBe(0);
+  });
+
   it("re-imports a linked deck that has no stored timestamp", () => {
     const plan = planArchidektSync(
       [remote(1, "X", "2026-01-01T00:00:00Z")],

@@ -39,9 +39,21 @@ export interface ArchidektDeckSummary {
   folderId: number | null;
 }
 
+/** Boards that are never part of the finished deck, whatever their in-deck flag says. */
+const SIDE_BOARDS = new Set(["maybeboard", "sideboard"]);
+
+function isSideBoard(name: string): boolean {
+  return SIDE_BOARDS.has(name.trim().toLowerCase());
+}
+
 /**
  * Builds `1x Name (set) 123` lines. Commander-zone cards (premier categories)
- * get a `[Commander]` tag. Maybeboard / sideboard cards are left out.
+ * get a `[Commander]` tag. Only the finished deck is kept: maybeboard and
+ * sideboard cards are left out.
+ *
+ * Archidekt files a card under its first (primary) category; the rest are only
+ * tags. So "Maybeboard, Draw" sits in the maybeboard, while "Ramp, Maybeboard"
+ * is in the deck under Ramp.
  */
 export function archidektDeckToText(deck: ArchidektDeck): string {
   const categories = new Map((deck.categories ?? []).map((c) => [c.name, c]));
@@ -53,16 +65,16 @@ export function archidektDeckToText(deck: ArchidektDeck): string {
     const name = entry.card?.oracleCard?.name?.trim();
     if (!name) continue;
 
+    // Uncategorised cards are in the deck.
+    const primary = entry.categories?.[0];
+    if (primary !== undefined) {
+      if (isSideBoard(primary)) continue;
+      if (categories.get(primary)?.includedInDeck === false) continue;
+    }
+
     const entryCategories = (entry.categories ?? [])
       .map((cat) => categories.get(cat))
       .filter((cat): cat is ArchidektCategory => Boolean(cat));
-
-    // Uncategorised cards are in the deck. A card is out only when every one of its
-    // categories is excluded from the deck.
-    if (entryCategories.length > 0 && entryCategories.every((cat) => !cat.includedInDeck)) {
-      continue;
-    }
-
     const isCommander = entryCategories.some((cat) => cat.isPremier && cat.includedInDeck);
     const set = entry.card.edition?.editioncode?.trim();
     const number = entry.card.collectorNumber?.trim();

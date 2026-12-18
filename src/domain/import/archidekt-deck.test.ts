@@ -10,6 +10,10 @@ const deck: ArchidektDeck = {
     { name: "Commander", isPremier: true, includedInDeck: true },
     { name: "Ramp", isPremier: false, includedInDeck: true },
     { name: "Maybeboard", isPremier: false, includedInDeck: false },
+    // Users can switch the Sideboard flag on; it still is not the finished deck.
+    { name: "Sideboard", isPremier: false, includedInDeck: true },
+    { name: "Draw", isPremier: false, includedInDeck: true },
+    { name: "Considering", isPremier: false, includedInDeck: false },
   ],
   cards: [
     {
@@ -37,6 +41,21 @@ const deck: ArchidektDeck = {
       card: { collectorNumber: "1", edition: { editioncode: "lea" }, oracleCard: { name: "Black Lotus" } },
     },
     {
+      quantity: 1,
+      categories: ["Maybeboard", "Draw"],
+      card: { collectorNumber: "1", edition: { editioncode: "m21" }, oracleCard: { name: "Maybe Draw" } },
+    },
+    {
+      quantity: 1,
+      categories: ["Sideboard", "Draw"],
+      card: { collectorNumber: "2", edition: { editioncode: "m21" }, oracleCard: { name: "Side Draw" } },
+    },
+    {
+      quantity: 1,
+      categories: ["Considering"],
+      card: { collectorNumber: "3", edition: { editioncode: "m21" }, oracleCard: { name: "Custom Excluded" } },
+    },
+    {
       quantity: 12,
       categories: [],
       card: { collectorNumber: null, edition: null, oracleCard: { name: "Swamp" } },
@@ -60,7 +79,7 @@ const deck: ArchidektDeck = {
 };
 
 describe("archidektDeckToText", () => {
-  it("writes printings, tags commanders, and drops maybeboard and deleted cards", () => {
+  it("writes printings, tags commanders, and drops maybeboard, sideboard and deleted cards", () => {
     expect(archidektDeckToText(deck).split("\n")).toEqual([
       "1x Thelon of Havenwood (tsp) 227 [Commander]",
       "1x Mana Crypt (mps) 16",

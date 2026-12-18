@@ -257,13 +257,20 @@ function DecksShelf() {
     return name;
   }
 
-  async function runSync() {
+  async function runSync(force = false) {
     const username = archidektUser || (await askArchidektUser());
     if (!username) return;
-    setSyncStatus("Checking Archidekt for changes…");
+    setSyncStatus(force ? "Re-importing every Archidekt deck…" : "Checking Archidekt for changes…");
     try {
-      const result = await syncArchidekt(username, ({ done, total, deckName }) =>
-        setSyncStatus(total > 0 && deckName ? `Importing changed deck ${done + 1}/${total}: ${deckName}` : "Finishing…"),
+      const result = await syncArchidekt(
+        username,
+        ({ done, total, deckName }) =>
+          setSyncStatus(
+            total > 0 && deckName
+              ? `Importing ${force ? "" : "changed "}deck ${done + 1}/${total}: ${deckName}`
+              : "Finishing…",
+          ),
+        { force },
       );
       await refresh();
       toast(summarizeSync(result), {
@@ -291,6 +298,14 @@ function DecksShelf() {
           <Button variant="secondary" disabled={syncing} onClick={() => void runSync()}>
             <RefreshCw className={syncing ? "h-4 w-4 animate-spin" : "h-4 w-4"} aria-hidden />
             Sync Archidekt
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={syncing}
+            onClick={() => void runSync(true)}
+            title="Download every Archidekt deck again, even the ones that did not change"
+          >
+            Full re-sync
           </Button>
           <Button variant="secondary" onClick={() => void createFolder()}>
             <FolderPlus className="h-4 w-4" aria-hidden />
