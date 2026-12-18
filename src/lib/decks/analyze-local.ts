@@ -46,7 +46,8 @@ const ADDITIONS_POOL = 30;
 export function deckContentKey(deck: DeckWithCards): string {
   // Bump when the analysis payload shape changes (e.g. problem suggestions).
   // 8: commander-relative themes, combos from Commander Spellbook.
-  const version = 8;
+  // 9: win conditions are a floor, not a band.
+  const version = 9;
   const commanders = [...deck.deck.commanderOracleIds].sort().join("+");
   const cards = [...deck.cards]
     .map((c) => `${c.oracleId}:${c.quantity}`)

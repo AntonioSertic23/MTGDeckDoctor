@@ -110,11 +110,20 @@ function removalCategory(stats: DeckStatistics, t: HealthThresholds): HealthCate
   ]);
 }
 
+/**
+ * A floor, not a band: more ways to win is never a flaw on its own (a deck
+ * built around finishers has many). Too many finishers shows up elsewhere, as
+ * missing ramp, draw or interaction.
+ */
 function winConditionsCategory(stats: DeckStatistics, t: HealthThresholds): HealthCategory {
   const target = t.recommendedWinConditions;
-  return category("winConditions", scoreAgainstTarget(stats.winConditionCount, target, 4), [
-    `${stats.winConditionCount} identified win conditions or large threats`,
-    `Recommended minimum ${target}`,
+  const count = stats.winConditionCount;
+  const score = target <= 0 ? 100 : Math.min(100, (count / target) * 100);
+  return category("winConditions", score, [
+    `${count} win condition${count === 1 ? "" : "s"} or large threats (at least ${target} recommended)`,
+    count >= target
+      ? "Enough ways to close the game"
+      : `${target - count} more would make the deck less reliant on one plan`,
   ]);
 }
 

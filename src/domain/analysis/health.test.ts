@@ -51,6 +51,17 @@ const synergy: SynergySummary = {
 };
 
 describe("calculateHealth", () => {
+  it("treats win conditions as a floor: many finishers is never worse than enough", () => {
+    const winCons = (count: number) =>
+      calculateHealth(stats({ winConditionCount: count }), synergy).categories.find(
+        (c) => c.id === "winConditions",
+      )!;
+    expect(winCons(5).score).toBe(100);
+    expect(winCons(14).score).toBe(100);
+    expect(winCons(1).score).toBeLessThan(50);
+    expect(winCons(14).evidence[0]).toBe("14 win conditions or large threats (at least 3 recommended)");
+  });
+
   it("scores a balanced deck near the top of the heuristic scale", () => {
     const health = calculateHealth(stats(), synergy);
     expect(health.overall).toBeGreaterThanOrEqual(70);
