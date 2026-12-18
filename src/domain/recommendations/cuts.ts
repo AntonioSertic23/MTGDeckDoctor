@@ -9,6 +9,7 @@ import type {
 } from "@/domain/types";
 import { CARD_ROLE_LABELS } from "@/domain/types";
 import { clamp } from "@/domain/analysis/health-config";
+import { describeCombo, UTILITY_ROLES } from "@/domain/analysis/synergy";
 import { STAPLES } from "@/domain/recommendations/staples";
 import {
   inventoryCutAdjustment,
@@ -28,18 +29,6 @@ interface ScoreComponent {
   points: number;
   reason: string;
 }
-
-/** Roles every Commander deck needs; cutting them without redundancy is usually wrong. */
-const UTILITY_ROLES = new Set<CardRole>([
-  "RAMP",
-  "FIXING",
-  "SPOT_REMOVAL",
-  "BOARD_WIPE",
-  "CARD_DRAW",
-  "PROTECTION",
-  "COUNTERSPELL",
-  "TUTOR",
-]);
 
 /** Known staples that fill utility roles — almost never the right cut. */
 const PROTECTED_STAPLES = new Set(
@@ -71,10 +60,11 @@ export function suggestCuts(
       ? inventoryCutAdjustment(entry.card.oracleId, entry.quantity, collection)
       : null;
     const components = [
+      comboShield(entry, synergy),
       lowSynergy(entry, synergy),
       roleRedundancy(entry, roleTotals),
       curvePenalty(entry, stats),
-      lowDeckRelevance(entry),
+      lowDeckRelevance(entry, synergy),
       coreRoleImportance(entry, scarceRoles),
       commanderSynergy(entry, deck),
       stapleShield(entry),
@@ -147,6 +137,8 @@ function roleRedundancy(
   if (meaningful.length !== 1) return null;
 
   const role = meaningful[0];
+  // Extra finishers are the deck's plan, not dead weight.
+  if (role === "WIN_CONDITION") return null;
   const count = roleTotals.get(role) ?? 0;
   const floor = UTILITY_ROLES.has(role as CardRole) ? 10 : 6;
   if (count < floor) return null;
@@ -168,9 +160,20 @@ function curvePenalty(entry: ResolvedDeckEntry, stats: DeckStatistics): ScoreCom
   };
 }
 
-function lowDeckRelevance(entry: ResolvedDeckEntry): ScoreComponent | null {
+/** Negative points: a combo piece is how the deck wins, never a cut. */
+function comboShield(entry: ResolvedDeckEntry, synergy: SynergySummary): ScoreComponent | null {
+  const indexes = synergy.comboPieces?.[entry.card.oracleId];
+  const combo = indexes?.length ? synergy.combos?.[indexes[0]] : undefined;
+  if (!combo || !indexes) return null;
+  const more = indexes.length > 1 ? ` (+${indexes.length - 1} more combo${indexes.length > 2 ? "s" : ""})` : "";
+  return { points: -60, reason: `Combo piece: ${describeCombo(combo)}${more}` };
+}
+
+function lowDeckRelevance(entry: ResolvedDeckEntry, synergy: SynergySummary): ScoreComponent | null {
   const meaningful = entry.roles.filter((r) => r !== "LAND" && r !== "GRAVEYARD");
   if (meaningful.length > 0) return null;
+  // A card on the deck's themes has a job even when no generic role fits it.
+  if ((synergy.cardScores[entry.card.oracleId] ?? 0) >= 45) return null;
   return {
     points: 22,
     reason: "No clear role detected — it neither ramps, draws, interacts nor closes games",

@@ -1,3 +1,4 @@
+import { describeCombo } from "@/domain/analysis/synergy";
 import type {
   DeckHealth,
   DeckStatistics,
@@ -131,10 +132,19 @@ function curveCategory(stats: DeckStatistics, t: HealthThresholds): HealthCatego
 
 function synergyCategory(synergy: SynergySummary): HealthCategory {
   const topThemes = synergy.themes.slice(0, 3).map((t) => t.label);
+  const combos = synergy.combos ?? [];
   return category("synergy", synergy.averageScore, [
-    `Average card synergy score ${Math.round(synergy.averageScore)}/100`,
+    `Average synergy of the game-plan cards ${Math.round(synergy.averageScore)}/100`,
     topThemes.length > 0
       ? `Strongest themes: ${topThemes.join(", ")}`
       : "No dominant theme detected",
+    ...(combos.length > 0
+      ? [
+          `${combos.length} combo${combos.length === 1 ? "" : "s"} in the deck, e.g. ${combos
+            .slice(0, 2)
+            .map(describeCombo)
+            .join("; ")}`,
+        ]
+      : []),
   ]);
 }

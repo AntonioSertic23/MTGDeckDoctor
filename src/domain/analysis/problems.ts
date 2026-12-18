@@ -1,3 +1,4 @@
+import { UTILITY_ROLES } from "@/domain/analysis/synergy";
 import type { DeckStatistics, Problem, ResolvedDeck, SynergySummary } from "@/domain/types";
 import {
   DEFAULT_THRESHOLDS,
@@ -254,8 +255,10 @@ const RULES: ProblemRule[] = [
   },
   {
     detect: ({ deck, synergy }) => {
+      // Ramp, draw, removal and protection are not expected to be on-theme.
       const offTheme = deck.entries
-        .filter((e) => !e.roles.includes("LAND"))
+        .filter((e) => !e.roles.includes("LAND") && !e.isCommander)
+        .filter((e) => !e.roles.some((r) => UTILITY_ROLES.has(r)))
         .filter((e) => (synergy.cardScores[e.card.oracleId] ?? 0) < 25);
       if (offTheme.length < 5 || synergy.themes.length === 0) return null;
       return {

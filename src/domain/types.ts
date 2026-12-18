@@ -69,7 +69,12 @@ export type ThemeId =
   | "AURAS"
   | "DRAIN"
   | "BIG_CREATURES"
-  | "GO_WIDE";
+  | "GO_WIDE"
+  | "LIFE_LOSS"
+  | "COMBAT_DAMAGE"
+  | "TRIGGERS"
+  /** The commander's creature type(s), when the commander cares about them. */
+  | "TRIBAL";
 
 export type Color = "W" | "U" | "B" | "R" | "G";
 
@@ -199,6 +204,16 @@ export interface ResolvedDeck {
   commanders: Card[];
   /** Names from the decklist that could not be matched to a card. */
   unresolved: string[];
+  /** Combos fully contained in the deck (Commander Spellbook). Absent when not looked up. */
+  combos?: DeckCombo[];
+}
+
+/** A combo whose every piece is in the deck. */
+export interface DeckCombo {
+  /** Card names as the combo database spells them. */
+  cards: string[];
+  /** What the combo does, e.g. "Infinite lifeloss for target opponent". */
+  results: string[];
 }
 
 export interface ResolvedDeckEntry {
@@ -384,6 +399,10 @@ export interface SynergySummary {
   /** Per-card synergy score, 0–100. */
   cardScores: Record<string, number>;
   averageScore: number;
+  /** Combos in the deck. Optional: snapshots from before combo detection lack it. */
+  combos?: DeckCombo[];
+  /** Oracle id → the combos that card is part of (indexes into `combos`). */
+  comboPieces?: Record<string, number[]>;
 }
 
 export interface SharedCardUsage {

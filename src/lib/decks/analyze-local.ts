@@ -22,6 +22,7 @@ import type {
   ResolvedDeck,
 } from "@/domain/types";
 import { resolveCardNames } from "@/lib/cards/client";
+import { fetchDeckCombos } from "@/lib/combos/client";
 import { getRepository } from "@/lib/storage";
 
 export interface LocalAnalysis {
@@ -44,7 +45,8 @@ const ADDITIONS_POOL = 30;
 /** Content fingerprint — changes when cards or commanders change, not on rename. */
 export function deckContentKey(deck: DeckWithCards): string {
   // Bump when the analysis payload shape changes (e.g. problem suggestions).
-  const version = 7;
+  // 8: commander-relative themes, combos from Commander Spellbook.
+  const version = 8;
   const commanders = [...deck.deck.commanderOracleIds].sort().join("+");
   const cards = [...deck.cards]
     .map((c) => `${c.oracleId}:${c.quantity}`)
@@ -98,6 +100,8 @@ export async function getCachedOrAnalyzeDeck(
 /** Loads cached cards from storage and runs the pure analyzer pipeline. */
 export async function analyzeDeckLocal(deck: DeckWithCards): Promise<LocalAnalysis> {
   const resolved = await resolveOnly(deck);
+  const combos = await fetchDeckCombos(resolved);
+  if (combos) resolved.combos = combos;
   const analysis = analyzeDeck(resolved);
   return finishWithCollection(resolved, analysis);
 }

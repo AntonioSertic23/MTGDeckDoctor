@@ -6,7 +6,12 @@ import type {
   ResolvedDeckEntry,
 } from "@/domain/types";
 import { classifyCard } from "@/domain/cards/classifier";
-import { detectThemes } from "@/domain/cards/themes";
+import {
+  commanderTribalTypes,
+  detectThemes,
+  hasTriggeredAbility,
+  isTribalPiece,
+} from "@/domain/cards/themes";
 import { calculateStatistics } from "@/domain/analysis/statistics";
 import { calculateSynergy } from "@/domain/analysis/synergy";
 import { calculateHealth } from "@/domain/analysis/health";
@@ -22,7 +27,11 @@ import { explainDeck } from "@/domain/analysis/explain";
  * Synchronous and pure: given the same deck and cards it always produces the
  * same analysis.
  */
-export function resolveDeck(deck: DeckWithCards, cards: Map<string, Card>): ResolvedDeck {
+export function resolveDeck(
+  deck: DeckWithCards,
+  cards: Map<string, Card>,
+  options: { combos?: ResolvedDeck["combos"] } = {},
+): ResolvedDeck {
   const entries: ResolvedDeckEntry[] = [];
   const unresolved: string[] = [];
   const commanderIds = new Set(deck.deck.commanderOracleIds);
@@ -42,12 +51,42 @@ export function resolveDeck(deck: DeckWithCards, cards: Map<string, Card>): Reso
     });
   }
 
+  addCommanderRelativeThemes(entries);
+
   return {
     deck: deck.deck,
     entries,
     commanders: entries.filter((e) => e.isCommander).map((e) => e.card),
     unresolved,
+    ...(options.combos ? { combos: options.combos } : {}),
   };
+}
+
+/**
+ * Themes that only make sense next to this commander: its creature type (a
+ * Ninja commander makes every Ninja and changeling a tribal piece) and, when it
+ * has triggered abilities, trigger doubling.
+ */
+function addCommanderRelativeThemes(entries: ResolvedDeckEntry[]): void {
+  const commanders = entries.filter((e) => e.isCommander);
+  if (commanders.length === 0) return;
+  const others = entries.filter((e) => !e.isCommander && !e.roles.includes("LAND"));
+
+  const tribal = commanderTribalTypes(
+    commanders.map((e) => e.card),
+    others.map((e) => e.card),
+  );
+  for (const entry of [...commanders, ...others]) {
+    if (!entry.themes.includes("TRIBAL") && (entry.isCommander ? tribal.length > 0 : isTribalPiece(entry.card, tribal))) {
+      entry.themes.push("TRIBAL");
+    }
+  }
+
+  for (const commander of commanders) {
+    if (!commander.themes.includes("TRIGGERS") && hasTriggeredAbility(commander.card)) {
+      commander.themes.push("TRIGGERS");
+    }
+  }
 }
 
 export function analyzeDeck(resolved: ResolvedDeck): DeckAnalysis {

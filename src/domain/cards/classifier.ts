@@ -86,6 +86,7 @@ const DRAW_PATTERNS: RegExp[] = [
   /exile the top .* (you|of your library).* (you may )?(play|cast)/,
   /look at the top .* put .* into your hand/,
   /return .* card from your graveyard to your hand/,
+  /(play|cast) [^.]*from the top of your library/,
 ];
 
 const OPPONENT_ONLY_DRAW = /^(?!.*\byou\b).*each (opponent|other player) draws/;
@@ -133,8 +134,10 @@ const PROTECTION_PATTERNS: RegExp[] = [
   /phases? out/,
   /can't be countered/,
   /regenerate target/,
-  /prevent all damage/,
+  /prevent all (combat )?damage/,
   /gains? ward/,
+  /has (hexproof|indestructible|shroud)/,
+  /equipped creature has .*(hexproof|indestructible|shroud)/,
 ];
 
 const RECURSION_PATTERNS: RegExp[] = [
@@ -143,6 +146,8 @@ const RECURSION_PATTERNS: RegExp[] = [
   /return (it|that card) from your graveyard/,
   /you may (cast|play) .* from your graveyard/,
   /cast .* from your graveyard/,
+  /from (a|your) graveyard (on)?to the battlefield/,
+  /cards? in your graveyard[^.]*\. return (them|it) to the battlefield/,
 ];
 
 // A sacrifice outlet needs "sacrifice" to appear as part of an activation
@@ -178,6 +183,11 @@ const WIN_CONDITION_PATTERNS: RegExp[] = [
   /each opponent loses \d+ life/,
   /deals? \d+ damage to each opponent/,
   /damage to each opponent/,
+  // Halving and "lose it again" finishers.
+  /loses? half (their|his or her|of their) life/,
+  /loses? life equal to (the amount of )?(life|the life) .*lost this turn/,
+  /lose twice that much life/,
+  /life total becomes/,
 ];
 
 const VALUE_ENGINE_PATTERNS: RegExp[] = [

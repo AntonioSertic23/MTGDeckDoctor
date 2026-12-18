@@ -137,12 +137,99 @@ export const THEMES: ThemeDefinition[] = [
     label: "Go wide",
     patterns: [/creatures you control get/, /for each creature you control/, /convoke/],
   },
+  {
+    id: "LIFE_LOSS",
+    label: "Life loss",
+    // Halving, doubling and "lose it again" effects; fixed drains live in DRAIN.
+    patterns: [
+      /loses? half (their|his or her|of their) life/,
+      /loses? life equal to (the amount of )?(life|the life)/,
+      /life (that player|they) lost this turn/,
+      /lose twice that much life/,
+      /loses? that much life/,
+      /whenever an opponent loses life/,
+      /life total becomes/,
+      /can't gain life/,
+    ],
+  },
+  {
+    id: "COMBAT_DAMAGE",
+    label: "Combat damage & evasion",
+    patterns: [
+      /deals? combat damage to (a player|an opponent|that player|one or more players)/,
+      /double strike/,
+      /can't be blocked/,
+      /\bunblockable\b/,
+      /\bskulk\b/,
+      /\bmenace\b/,
+      /\bshadow\b/,
+      /\bninjutsu\b/,
+      /\bsneak\b/,
+      /unblocked attacker/,
+    ],
+  },
+  {
+    id: "TRIGGERS",
+    label: "Trigger doubling",
+    patterns: [
+      /copy target (activated or )?triggered ability/,
+      /triggers? an additional time/,
+    ],
+  },
+  {
+    // Commander-relative: assigned by `commanderTribalTypes` / `isTribalPiece`.
+    id: "TRIBAL",
+    label: "Tribal",
+    patterns: [],
+  },
 ];
 
 const THEME_BY_ID = new Map(THEMES.map((t) => [t.id, t]));
 
 export function themeLabel(id: ThemeId): string {
   return THEME_BY_ID.get(id)?.label ?? id;
+}
+
+/** Creature types after the dash of a type line, lower-cased. */
+export function creatureTypes(card: Card): string[] {
+  const [, sub = ""] = (card.typeLine ?? "").toLowerCase().split(/\s+[—-]\s+/);
+  return sub.split(/\s+/).filter(Boolean);
+}
+
+function mentionsType(text: string, type: string): boolean {
+  return new RegExp(`\\b${type}s?\\b`).test(text);
+}
+
+/**
+ * The commander's creature types that the deck is built around: those its own
+ * text names ("attacking Ninjas you control"), plus any shared by at least
+ * `minShared` other cards.
+ */
+export function commanderTribalTypes(commanders: Card[], others: Card[], minShared = 8): string[] {
+  const types = new Set<string>();
+  for (const commander of commanders) {
+    const text = buildContext(commander).text;
+    for (const type of creatureTypes(commander)) {
+      const shared = others.filter((card) => creatureTypes(card).includes(type)).length;
+      if (mentionsType(text, type) || shared >= minShared) types.add(type);
+    }
+  }
+  return [...types];
+}
+
+/** True when the card is, makes, or cares about one of the tribal types. */
+export function isTribalPiece(card: Card, tribalTypes: string[]): boolean {
+  if (tribalTypes.length === 0) return false;
+  const ctx = buildContext(card);
+  if (/\bchangeling\b/.test(ctx.text) || card.keywords.includes("Changeling")) return true;
+  if (/choose a creature type/.test(ctx.text)) return true;
+  const own = creatureTypes(card);
+  return tribalTypes.some((type) => own.includes(type) || mentionsType(ctx.text, type));
+}
+
+/** A commander with triggered abilities is what trigger doublers work with. */
+export function hasTriggeredAbility(card: Card): boolean {
+  return /\b(whenever|at the beginning of)\b/.test(buildContext(card).text);
 }
 
 export function detectThemes(card: Card): ThemeId[] {
