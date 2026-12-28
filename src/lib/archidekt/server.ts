@@ -126,8 +126,9 @@ export async function listUserDecks(username: string): Promise<ArchidektDeckSumm
 }
 
 /**
- * Archidekt folder id → name. The root folder ("Home") and folders that fail to
- * load map to null: their decks count as unfiled.
+ * Archidekt folder id → name. The root folder ("Home") maps to null: its decks
+ * are unfiled. Folders that fail to load are left out, so callers can tell
+ * "unfiled" from "unknown" and leave the deck where it is.
  */
 export async function getFolderNames(ids: number[]): Promise<Record<number, string | null>> {
   const names: Record<number, string | null> = {};
@@ -139,7 +140,7 @@ export async function getFolderNames(ids: number[]): Promise<Record<number, stri
           const folder = await getJson<FolderResponse>(`${BASE}/decks/folders/${id}/`);
           names[id] = folder.parentFolder ? folder.name : null;
         } catch {
-          names[id] = null;
+          // Unknown: leave it out.
         }
       }
     }),

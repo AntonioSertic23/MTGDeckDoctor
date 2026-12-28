@@ -3,7 +3,11 @@ import {
   type ArchidektDeck,
   type ArchidektDeckSummary,
 } from "@/domain/import/archidekt-deck";
-import { planArchidektSync, type ArchidektSyncOptions } from "@/domain/import/archidekt-sync-plan";
+import {
+  planArchidektPlacement,
+  planArchidektSync,
+  type ArchidektSyncOptions,
+} from "@/domain/import/archidekt-sync-plan";
 import type { ArchidektLink, DeckFolder } from "@/domain/types";
 import { importAndSaveDeck, replaceDeckList } from "@/lib/decks/import-and-save";
 import { invalidateStoredCardCaches } from "@/lib/hooks/use-repository";
@@ -16,6 +20,10 @@ export interface ArchidektSyncResult {
   /** Decks imported by hand earlier that the sync matched by name and linked. */
   linked: number;
   unchanged: number;
+  /** Linked decks moved to the folder they are in on Archidekt. */
+  moved: number;
+  /** Linked decks renamed to their Archidekt name. */
+  renamed: number;
   failed: { name: string; error: string }[];
   /** Card names that could not be resolved, per deck. */
   unresolved: { name: string; cards: string[] }[];
@@ -48,7 +56,10 @@ async function fetchArchidektDeck(id: number): Promise<ArchidektDeck> {
   return data.deck;
 }
 
-/** Folder names for the given ids; failures leave decks unfiled instead of failing the sync. */
+/**
+ * Folder names for the given ids (null = Home). Ids that fail to load are left
+ * out, so those decks keep their folder instead of the sync failing or unfiling them.
+ */
 async function fetchFolderNames(ids: number[]): Promise<Map<number, string | null>> {
   const unique = [...new Set(ids)];
   const names = new Map<number, string | null>();
@@ -58,9 +69,11 @@ async function fetchFolderNames(ids: number[]): Promise<Map<number, string | nul
       const data = await getJson<{ names: Record<string, string | null> }>(
         `/api/archidekt/folders?ids=${chunk.join(",")}`,
       );
-      for (const id of chunk) names.set(id, data.names[id] ?? null);
+      for (const id of chunk) {
+        if (id in data.names) names.set(id, data.names[id] ?? null);
+      }
     } catch {
-      for (const id of chunk) names.set(id, null);
+      // Unknown folders: those decks stay where they are.
     }
   }
   return names;
@@ -71,8 +84,9 @@ async function fetchFolderNames(ids: number[]): Promise<Map<number, string | nul
  *
  * One request lists the decks with their last-change time. Only decks that are
  * new, newer on Archidekt, or about to be linked are downloaded and re-analysed;
- * the rest are skipped; `force` re-imports every linked deck. Local folder moves,
- * renames, "ready" and play counters are kept. Nothing is deleted.
+ * the rest are skipped; `force` re-imports every linked deck. Archidekt decides
+ * the name and folder of every linked deck, changed or not (a move there does not
+ * always change its `updatedAt`). "Ready" and play counters are kept. Nothing is deleted.
  */
 export async function syncArchidekt(
   username: string,
@@ -92,6 +106,8 @@ export async function syncArchidekt(
     updated: 0,
     linked: 0,
     unchanged: plan.unchanged,
+    moved: 0,
+    renamed: 0,
     failed: [],
     unresolved: [],
     missingRemotely: plan.missingRemotely,
@@ -99,15 +115,14 @@ export async function syncArchidekt(
   };
 
   const total = plan.update.length + plan.link.length + plan.add.length;
-  if (total === 0) return result;
 
   const folderNames = await fetchFolderNames(
-    plan.add.map((deck) => deck.folderId).filter((id): id is number => id != null),
+    remote.map((deck) => deck.folderId).filter((id): id is number => id != null),
   );
   const knownFolders: DeckFolder[] = [...folders];
 
-  async function localFolderFor(archidektFolderId: number | null): Promise<string | null> {
-    const name = archidektFolderId != null ? folderNames.get(archidektFolderId) : null;
+  /** Local folder with this name, created when missing; null = unfiled. */
+  async function localFolderFor(name: string | null | undefined): Promise<string | null> {
     if (!name) return null;
     const existing = knownFolders.find(
       (folder) => folder.name.localeCompare(name, undefined, { sensitivity: "base" }) === 0,
@@ -148,7 +163,9 @@ export async function syncArchidekt(
       run: async (text: string, link: ArchidektLink) => {
         const { unresolved } = await importAndSaveDeck(text, {
           name: summary.name,
-          folderId: await localFolderFor(summary.folderId),
+          folderId: await localFolderFor(
+            summary.folderId != null ? folderNames.get(summary.folderId) : null,
+          ),
           archidekt: link,
         });
         result.added += 1;
@@ -173,6 +190,23 @@ export async function syncArchidekt(
   }
   onProgress?.({ done: total, total, deckName: "" });
 
+  // Names and folders follow Archidekt, also for decks whose list did not change.
+  const current = total > 0 ? await repo.listDecks() : localDecks;
+  for (const change of planArchidektPlacement(remote, current, knownFolders, folderNames)) {
+    try {
+      const folderId =
+        change.folderName !== undefined ? await localFolderFor(change.folderName) : change.deck.folderId;
+      await repo.updateDeck({ ...change.deck, name: change.name ?? change.deck.name, folderId });
+      if (change.name !== undefined) result.renamed += 1;
+      if (change.folderName !== undefined) result.moved += 1;
+    } catch (err) {
+      result.failed.push({
+        name: change.deck.name,
+        error: err instanceof Error ? err.message : "Could not move or rename it.",
+      });
+    }
+  }
+
   // If storage silently dropped the links, the next sync would redo everything.
   const synced = result.added + result.updated + result.linked;
   if (synced > 0) {
@@ -189,6 +223,8 @@ export function summarizeSync(result: ArchidektSyncResult): string {
   if (result.added) parts.push(`${result.added} new`);
   if (result.updated) parts.push(`${result.updated} updated`);
   if (result.linked) parts.push(`${result.linked} linked`);
+  if (result.moved) parts.push(`${result.moved} moved`);
+  if (result.renamed) parts.push(`${result.renamed} renamed`);
   if (result.unchanged) parts.push(`${result.unchanged} unchanged`);
   if (result.failed.length) parts.push(`${result.failed.length} failed`);
   let text = parts.length > 0 ? `Archidekt sync: ${parts.join(", ")}.` : "No public decks found on Archidekt.";
