@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ArchidektDeckSummary } from "@/domain/import/archidekt-deck";
-import { planArchidektSync } from "@/domain/import/archidekt-sync-plan";
-import type { Deck } from "@/domain/types";
+import { planArchidektPlacement, planArchidektSync } from "@/domain/import/archidekt-sync-plan";
+import type { Deck, DeckFolder } from "@/domain/types";
 
 function remote(id: number, name: string, updatedAt: string, folderId: number | null = null): ArchidektDeckSummary {
   return { id, name, updatedAt, folderId };
@@ -66,5 +66,59 @@ describe("planArchidektSync", () => {
       [local("a", "X", { id: 1, updatedAt: "" })],
     );
     expect(plan.update).toHaveLength(1);
+  });
+});
+
+describe("planArchidektPlacement", () => {
+  const folders: DeckFolder[] = [
+    { id: "f-dorada", name: "Dorada", sortOrder: 0, createdAt: "" },
+    { id: "f-done", name: "Gotovi", sortOrder: 1, createdAt: "" },
+  ];
+  const linked = (id: number, name: string, folderId: string | null): Deck => ({
+    ...local(`l${id}`, name, { id, updatedAt: "2026-01-01T00:00:00Z" }),
+    folderId,
+  });
+
+  it("moves an unchanged deck out of a folder it left on Archidekt", () => {
+    const changes = planArchidektPlacement(
+      [remote(1, "Turtle Power", "2026-01-01T00:00:00Z", 10), remote(2, "Other", "2026-01-01T00:00:00Z", 20)],
+      [linked(1, "Turtle Power", "f-dorada"), linked(2, "Other", null)],
+      folders,
+      new Map([
+        [10, "gotovi"],
+        [20, null],
+      ]),
+    );
+    expect(changes.map((c) => [c.deck.id, c.folderName])).toEqual([["l1", "gotovi"]]);
+  });
+
+  it("unfiles a deck moved to Home, and renames decks renamed there", () => {
+    const changes = planArchidektPlacement(
+      [remote(1, "Turtle Power v2", "2026-01-01T00:00:00Z", 30)],
+      [linked(1, "Turtle Power", "f-dorada")],
+      folders,
+      new Map([[30, null]]),
+    );
+    expect(changes).toEqual([{ deck: expect.objectContaining({ id: "l1" }), name: "Turtle Power v2", folderName: null }]);
+  });
+
+  it("leaves the folder alone when its name could not be looked up", () => {
+    const changes = planArchidektPlacement(
+      [remote(1, "Turtle Power", "2026-01-01T00:00:00Z", 40)],
+      [linked(1, "Turtle Power", "f-dorada")],
+      folders,
+      new Map(),
+    );
+    expect(changes).toEqual([]);
+  });
+
+  it("ignores decks that are not linked", () => {
+    const changes = planArchidektPlacement(
+      [remote(1, "New", "2026-01-01T00:00:00Z", 10)],
+      [local("x", "Hand pasted")],
+      folders,
+      new Map([[10, "Dorada"]]),
+    );
+    expect(changes).toEqual([]);
   });
 });

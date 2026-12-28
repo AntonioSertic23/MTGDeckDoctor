@@ -1,5 +1,5 @@
 import type { ArchidektDeckSummary } from "@/domain/import/archidekt-deck";
-import type { Deck } from "@/domain/types";
+import type { Deck, DeckFolder } from "@/domain/types";
 
 export interface ArchidektSyncPlan {
   /** Not here yet: import as new decks. */
@@ -73,4 +73,55 @@ export function planArchidektSync(
     if (deck.archidekt && !remoteIds.has(deck.archidekt.id)) plan.missingRemotely.push(deck.name);
   }
   return plan;
+}
+
+/** A linked deck whose name or folder differs from Archidekt's. */
+export interface ArchidektPlacementChange {
+  deck: Deck;
+  /** New name, when Archidekt's differs. */
+  name?: string;
+  /** Archidekt folder name to move to; null = unfiled. Absent = stays put. */
+  folderName?: string | null;
+}
+
+/**
+ * Archidekt decides the name and folder of every linked deck, on every sync:
+ * moving or renaming a deck there does not always change its `updatedAt`, so
+ * this looks at the deck list, not at which lists were re-imported.
+ *
+ * `folderNames` maps Archidekt folder ids to names (null = Home, unfiled). A
+ * folder missing from it could not be looked up: the deck keeps its folder.
+ */
+export function planArchidektPlacement(
+  remote: ArchidektDeckSummary[],
+  localDecks: Deck[],
+  folders: DeckFolder[],
+  folderNames: Map<number, string | null>,
+): ArchidektPlacementChange[] {
+  const byArchidektId = new Map<number, Deck>();
+  for (const deck of localDecks) {
+    if (deck.archidekt) byArchidektId.set(deck.archidekt.id, deck);
+  }
+  const folderName = (id: string | null | undefined) =>
+    (id && folders.find((folder) => folder.id === id)?.name) || null;
+
+  const changes: ArchidektPlacementChange[] = [];
+  for (const summary of remote) {
+    const deck = byArchidektId.get(summary.id);
+    if (!deck) continue;
+    const change: ArchidektPlacementChange = { deck };
+
+    const name = summary.name.trim();
+    if (name && name !== deck.name) change.name = name;
+
+    const wanted = summary.folderId == null ? null : folderNames.get(summary.folderId);
+    if (wanted !== undefined) {
+      const current = folderName(deck.folderId);
+      const same = wanted == null || current == null ? wanted === current : sameName(wanted, current);
+      if (!same) change.folderName = wanted;
+    }
+
+    if (change.name !== undefined || change.folderName !== undefined) changes.push(change);
+  }
+  return changes;
 }
