@@ -75,6 +75,12 @@ Without those env vars the app keeps using IndexedDB (Local).
   and **Purchase Price** (shown as *Paid* next to the current value). Re-importing the same export
   updates these details without changing quantities.
 
+## Commanders
+
+**Collection → Commanders** lists every card you own that can be a commander, grouped by color
+identity. Filter by color, or by whether it already leads one of your decks; **Build deck** opens the
+builder with that commander selected.
+
 ## Develop
 
 ```bash
