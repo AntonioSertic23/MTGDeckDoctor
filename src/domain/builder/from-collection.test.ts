@@ -267,6 +267,22 @@ describe("isCommanderCandidate", () => {
     ).toBe(true);
   });
 
+  it("accepts planeswalkers only when their text allows it", () => {
+    const walker = card({ oracleId: "x", name: "Walker", typeLine: "Legendary Planeswalker — Teferi" });
+    expect(isCommanderCandidate(walker)).toBe(false);
+    expect(
+      isCommanderCandidate({ ...walker, oracleText: "Teferi can be your commander." }),
+    ).toBe(true);
+  });
+
+  it("rejects banned cards and legends only on the back face", () => {
+    const legend = card({ oracleId: "x", name: "Hero", typeLine: "Legendary Creature — Human" });
+    expect(isCommanderCandidate({ ...legend, legalities: { commander: "banned" } })).toBe(false);
+    expect(
+      isCommanderCandidate({ ...legend, typeLine: "Creature — Human // Legendary Creature — God" }),
+    ).toBe(false);
+  });
+
   it("rejects non-legendary creatures", () => {
     expect(
       isCommanderCandidate(

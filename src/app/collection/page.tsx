@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Check, Copy, Eye, EyeOff, Library, Minus, Plus, RefreshCw, Upload, WandSparkles } from "lucide-react";
+import { Check, Copy, Crown, Eye, EyeOff, Library, Minus, Plus, RefreshCw, Upload, WandSparkles } from "lucide-react";
 import { CardArt } from "@/components/card-art";
 import { useDialog } from "@/components/dialog";
 import { useToast } from "@/components/toast";
@@ -518,6 +518,10 @@ export default function CollectionPage() {
               className="sr-only"
               onChange={(e) => void onFileSelected(e.target.files?.[0] ?? null)}
             />
+            <Link href="/commanders" className={buttonClassName("secondary")}>
+              <Crown className="h-4 w-4" aria-hidden />
+              Commanders
+            </Link>
             <Link href="/build" className={buttonClassName("secondary")}>
               <WandSparkles className="h-4 w-4" aria-hidden />
               Build deck

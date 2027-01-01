@@ -289,9 +289,15 @@ export function themeOptionsFor(commander: Card): { id: ThemeId; label: string }
   return detectThemes(commander).map((id) => ({ id, label: THEME_LABEL.get(id) ?? id }));
 }
 
+/**
+ * Legendary creatures, plus cards that say they can be your commander (some
+ * planeswalkers). Only the front face counts; cards banned in Commander do not.
+ */
 export function isCommanderCandidate(card: Card): boolean {
-  const type = card.typeLine.toLowerCase();
-  return type.includes("legendary") && (type.includes("creature") || type.includes("planeswalker"));
+  if (card.legalities.commander === "banned") return false;
+  const front = card.typeLine.split("//")[0].toLowerCase();
+  if (front.includes("legendary") && front.includes("creature")) return true;
+  return /can be your commander/i.test(card.oracleText);
 }
 
 const SLOT_ROLE: Partial<Record<BuildSlot, CardRole>> = {

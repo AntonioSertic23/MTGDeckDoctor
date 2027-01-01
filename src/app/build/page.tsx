@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Lock, MoreHorizontal, RotateCcw, WandSparkles, X } from "lucide-react";
 import { CardArt } from "@/components/card-art";
 import { ManaCurveChart } from "@/components/deck/deck-charts";
@@ -37,10 +37,19 @@ let basicsCache: Card[] | null = null;
 let backfillStarted = false;
 
 export default function BuildPage() {
+  return (
+    <Suspense fallback={<p className="text-sm text-muted">Loading collection…</p>}>
+      <DeckBuilder />
+    </Suspense>
+  );
+}
+
+function DeckBuilder() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { inventory, cards, loading, error, applyCards } = useInventory();
   const [query, setQuery] = useState("");
-  const [commanderId, setCommanderId] = useState<string | null>(null);
+  const [commanderId, setCommanderId] = useState<string | null>(() => searchParams.get("commander"));
   const [focusTheme, setFocusTheme] = useState<ThemeId | null>(null);
   const [locked, setLocked] = useState<string[]>([]);
   const [excluded, setExcluded] = useState<string[]>([]);
